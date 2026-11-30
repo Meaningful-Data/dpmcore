@@ -508,17 +508,41 @@ class OperandsChecking(ASTTemplate, ABC):
                     node.cols or [],
                     node.sheets or [],
                 )
-                # Checking grey cells (no variable ID in data for that cell)
-                grey_cells_data = node_data[node_data["variable_id"].isnull()]
-                if not grey_cells_data.empty:
-                    if len(grey_cells_data) > 10:
-                        list_cells = grey_cells_data["cell_code"].values[:10]
-                    else:
-                        list_cells = grey_cells_data["cell_code"].values
-                    cell_expression = ", ".join(list_cells)
-                    raise errors.SemanticError(
-                        "1-17", cell_expression=cell_expression
+                # Grey cells (no variable) swept in by a range, wildcard or
+                # omitted axis are dropped, unless a named header is left empty.
+                grey = node_data["variable_id"].isnull()
+                if grey.any():
+                    axes = (
+                        (node.rows, "row_code"),
+                        (node.cols, "column_code"),
+                        (node.sheets, "sheet_code"),
                     )
+                    named = [
+                        column
+                        for values, column in axes
+                        if values
+                        and "*" not in values
+                        and not _has_range_syntax(values)
+                    ]
+                    swept = any(
+                        column not in named and node_data[column].notna().any()
+                        for _, column in axes
+                    )
+                    rejected = grey
+                    if swept and not grey.all():
+                        kept = node_data[~grey]
+                        rejected = pd.Series(False, index=node_data.index)
+                        for column in named:
+                            rejected |= grey & ~node_data[column].isin(
+                                kept[column]
+                            )
+                    if rejected.any():
+                        list_cells = node_data.loc[rejected, "cell_code"]
+                        cell_expression = ", ".join(list_cells.values[:10])
+                        raise errors.SemanticError(
+                            "1-17", cell_expression=cell_expression
+                        )
+                    node_data = node_data[~grey].reset_index(drop=True)
                 if node_data.empty:
                     format_missing_data(node)
                 extract_data_types(node, node_data["data_type"])
@@ -568,7 +592,10 @@ class OperandsChecking(ASTTemplate, ABC):
                 # This ensures adam-engine receives scalar values, not list-type ranges
                 _expand_ranges_from_data(node, node_data)
 
-            # Adding data to self.data
+            # Adding data to self.data, without the grey cells: any left
+            # here was swept in, and the analyser filters this frame again
+            df_table = df_table[df_table["variable_id"].notnull()]
+            df_table = df_table.reset_index(drop=True)
             if self.data is None:
                 self.data = df_table
             else:
