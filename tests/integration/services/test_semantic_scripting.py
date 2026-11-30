@@ -169,3 +169,76 @@ def test_without_scripting_the_statements_are_not_reordered(fixture_session):
         "References to operations are not allowed in single expressions, "
         "trying it with t1."
     )
+
+
+# ``x`` varies by row and by column, so both can be selected on it.
+_TWO_AXES = "x := {tC_10.00, r0010-0020, c0010-0020};"
+
+
+@pytest.mark.parametrize(
+    ("selection", "components"),
+    [
+        ("{ox, c0010}", ["r"]),
+        ("{ox, (c0010, c0020)}", ["r", "c"]),
+        ("{ox, c0010-0020}", ["r", "c"]),
+        ("{ox, c*}", ["r", "c"]),
+        ("{ox, r0010, c0020}", []),
+    ],
+)
+def test_a_selection_on_an_operation_drops_the_components_it_fixes(
+    fixture_session, selection, components
+):
+    result = SemanticService(fixture_session).validate(
+        f"{_TWO_AXES} y := {selection};", is_scripting=True
+    )
+    assert result.is_valid, result.error_message
+    assert result.results[-1].get_standard_components_names() == components
+
+
+def test_selections_on_an_operation_are_ordered_and_combined(
+    fixture_session,
+):
+    result = SemanticService(fixture_session).validate(
+        f"y := {{ox, r0010}} >= {{ox, r0020}}; {_TWO_AXES}",
+        is_scripting=True,
+    )
+    assert result.is_valid, result.error_message
+
+
+@pytest.mark.parametrize(
+    ("selection", "code", "message"),
+    [
+        (
+            "{ox, c0030}",
+            "1-2",
+            "Cell expression ox, c0030 was not found.",
+        ),
+        (
+            "{ox, r0010-0030}",
+            "1-2",
+            "Cell expression ox, r0030 was not found.",
+        ),
+        (
+            "{ox, s0010}",
+            "6-5",
+            "The result of operation x has no s component to select from.",
+        ),
+    ],
+)
+def test_a_selection_on_an_operation_must_exist_in_its_result(
+    fixture_session, selection, code, message
+):
+    result = SemanticService(fixture_session).validate(
+        f"{_TWO_AXES} y := {selection};", is_scripting=True
+    )
+    assert not result.is_valid
+    assert result.error_code == code
+    assert result.error_message == message
+
+
+def test_a_selection_on_an_operation_needs_scripting(fixture_session):
+    result = SemanticService(fixture_session).validate(
+        f"{_TWO_AXES} y := {{ox, c0010}};"
+    )
+    assert not result.is_valid
+    assert result.error_code == "6-2"

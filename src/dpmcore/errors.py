@@ -374,6 +374,10 @@ centralised_messages: Dict[str, str] = {
         " {op1} and {op2}. Try removing or changing"
         " these references."
     ),
+    "6-5": (
+        "The result of operation {operation_code} has no {component}"
+        " component to select from."
+    ),
     # Other errors
     "7-1": (
         "Found a Property Reference in a regular"
