@@ -866,6 +866,7 @@ class ASTGeneratorService:
             self._build_precondition_index(
                 preconditions, required_precondition_codes
             ),
+            since=mv.start_release_id,
         )
 
     def _build_modules(

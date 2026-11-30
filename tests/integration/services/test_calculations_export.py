@@ -1679,6 +1679,49 @@ class TestModuleVersions:
         ]
         assert "covers a date its reads land on" in caplog.text
 
+    def test_a_dependency_closed_before_the_release_is_listed(
+        self, calc_session
+    ):
+        """It still held the table while the home version was live."""
+        calc_session.query(ModuleVersion).filter(
+            ModuleVersion.module_vid == 2
+        ).update({ModuleVersion.end_release_id: LATER})
+        calc_session.commit()
+
+        from dpmcore.services.script_document.dependency_groups import (
+            DependencyResolver,
+        )
+        from dpmcore.services.script_document.modules import (
+            Read,
+            build_modules,
+            reference_window,
+        )
+        from dpmcore.services.script_document.queries import (
+            get_module_metadata,
+            get_module_uri,
+        )
+
+        reads = [Read(0, DEP_TABLE, frozenset({22001}))]
+        own = get_module_metadata(calc_session, 1)
+        modules = build_modules(
+            calc_session,
+            own=own,
+            window=reference_window(calc_session, own, LATER),
+            module_uri=get_module_uri(calc_session, 1)[0],
+            reads=reads,
+            operation_codes=["c_0001"],
+            release_id=LATER,
+        )
+        assert [v["version"] for v in modules[DEP_MODULE]["versions"]] == [
+            "1.0.0"
+        ]
+        resolver = DependencyResolver(
+            calc_session, 1, HOME_MODULE, LATER, {}, since=RELEASE
+        )
+        assert resolver.requires("c_0001", [frozenset({1, 2})], reads) == {
+            "is": {"code": DEP_MODULE, "ref_date_lag": 0}
+        }
+
     def test_a_ghost_is_never_listed(self, calc_session, caplog):
         """Not even when it is the only version the table was found in."""
         self._move_dependency(
@@ -1810,7 +1853,7 @@ class TestTestedFilingIndicators:
         )
         session.commit()
 
-    def _modules(self, session, filing_indicators):
+    def _modules(self, session, filing_indicators, release=RELEASE):
         from dpmcore.services.script_document.modules import (
             build_modules,
             reference_window,
@@ -1824,11 +1867,11 @@ class TestTestedFilingIndicators:
         return build_modules(
             session,
             own=own,
-            window=reference_window(session, own, RELEASE),
+            window=reference_window(session, own, release),
             module_uri=get_module_uri(session, 1)[0],
             reads=[],
             operation_codes=[],
-            release_id=RELEASE,
+            release_id=release,
             filing_indicators=filing_indicators,
         )
 
@@ -1844,6 +1887,20 @@ class TestTestedFilingIndicators:
         }
         (home,) = modules[HOME_MODULE]["versions"]
         assert list(home["filing_indicators"]) == [HOME_TABLE]
+
+    def test_one_of_a_module_closed_before_the_release_is_declared(
+        self, calc_session
+    ):
+        self._seed(calc_session)
+        calc_session.query(ModuleVersion).filter(
+            ModuleVersion.module_vid == 2
+        ).update({ModuleVersion.end_release_id: LATER})
+        calc_session.commit()
+
+        modules = self._modules(calc_session, {90003}, LATER)
+
+        (dependency,) = modules[DEP_MODULE]["versions"]
+        assert list(dependency["filing_indicators"]) == [DEP_TABLE]
 
     def test_one_of_the_own_version_is_tested_there_only(self, calc_session):
         self._seed(calc_session)

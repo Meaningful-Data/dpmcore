@@ -37,7 +37,10 @@ from dpmcore.orm.packaging import (
     ModuleVersionComposition,
 )
 from dpmcore.orm.query_utils import chunked_in
-from dpmcore.orm.release_sort_order import compute_sort_order
+from dpmcore.orm.release_sort_order import (
+    compute_sort_order,
+    load_release_sort_orders,
+)
 from dpmcore.orm.rendering import TableVersion
 from dpmcore.orm.variables import VariableVersion
 
@@ -311,6 +314,7 @@ def modules_of_table_vids(
     session: "Session",
     table_vids: "set[int]",
     release_id: Optional[int],
+    since: Optional[int] = None,
 ) -> Dict[int, List[Any]]:
     """Return the module versions holding each of ``table_vids``.
 
@@ -318,6 +322,9 @@ def modules_of_table_vids(
         session: SQLAlchemy session.
         table_vids: The table versions to look up.
         release_id: Release to window the module versions at.
+        since: When given, a table version no module version holds at
+            ``release_id`` gets those live at any release from ``since``
+            up to it.
 
     Returns:
         ``{table_vid: [row, ...]}`` where each row carries
@@ -325,10 +332,12 @@ def modules_of_table_vids(
     """
     query: Any = (
         session.query(
-            ModuleVersionComposition.table_vid.label("table_vid"),
+            ModuleVersionComposition.table_vid.label("key"),
             ModuleVersionComposition.module_vid.label("module_vid"),
             ModuleVersion.module_id.label("module_id"),
             ModuleVersion.code.label("module_code"),
+            ModuleVersion.start_release_id.label("start_release_id"),
+            ModuleVersion.end_release_id.label("end_release_id"),
         )
         .join(
             ModuleVersion,
@@ -336,27 +345,20 @@ def modules_of_table_vids(
         )
         .order_by(ModuleVersionComposition.module_vid)
     )
-    query = release_window(
+    return _module_versions_by(
         query,
-        ModuleVersion.start_release_id,
-        ModuleVersion.end_release_id,
+        ModuleVersionComposition.table_vid,
+        table_vids,
         release_id,
+        since,
     )
-    # The ORDER BY is safe under chunking: the batches partition
-    # ``table_vids``, so every row of one table version lands in a
-    # single batch and stays ordered within its group.
-    grouped: Dict[int, List[Any]] = {}
-    for row in chunked_in(
-        query, ModuleVersionComposition.table_vid, sorted(table_vids)
-    ):
-        grouped.setdefault(int(row.table_vid), []).append(row)
-    return grouped
 
 
 def modules_of_filing_indicators(
     session: "Session",
     variable_ids: "set[int]",
     release_id: Optional[int],
+    since: Optional[int] = None,
 ) -> Dict[int, List[Any]]:
     """Return the module versions declaring each filing indicator.
 
@@ -364,6 +366,9 @@ def modules_of_filing_indicators(
         session: SQLAlchemy session.
         variable_ids: The filing indicators, by ``VariableID``.
         release_id: Release to window the module versions at.
+        since: When given, a filing indicator no module version declares
+            at ``release_id`` gets those live at any release from
+            ``since`` up to it.
 
     Returns:
         ``{VariableID: [row, ...]}`` where each row carries
@@ -371,10 +376,12 @@ def modules_of_filing_indicators(
     """
     query: Any = (
         session.query(
-            VariableVersion.variable_id.label("variable_id"),
+            VariableVersion.variable_id.label("key"),
             ModuleParameters.module_vid.label("module_vid"),
             ModuleVersion.module_id.label("module_id"),
             ModuleVersion.code.label("module_code"),
+            ModuleVersion.start_release_id.label("start_release_id"),
+            ModuleVersion.end_release_id.label("end_release_id"),
         )
         .select_from(ModuleParameters)
         .join(
@@ -388,15 +395,50 @@ def modules_of_filing_indicators(
         .distinct()
         .order_by(ModuleParameters.module_vid)
     )
-    query = release_window(
+    return _module_versions_by(
+        query, VariableVersion.variable_id, variable_ids, release_id, since
+    )
+
+
+def _module_versions_by(
+    query: Any,
+    key_col: Any,
+    keys: "set[int]",
+    release_id: Optional[int],
+    since: Optional[int],
+) -> Dict[int, List[Any]]:
+    """Group the module versions ``query`` returns by its ``key``.
+
+    The module versions live at ``release_id``. A key none of them has,
+    when ``since`` is given, gets those live at any release from
+    ``since`` up to ``release_id``: a module version the release closed
+    still went with the script's own version before it.
+
+    The ORDER BY of ``query`` is safe under chunking: the batches
+    partition ``keys``, so every row of one key lands in a single batch
+    and stays ordered within its group.
+    """
+    grouped: Dict[int, List[Any]] = {}
+    windowed = release_window(
         query,
         ModuleVersion.start_release_id,
         ModuleVersion.end_release_id,
         release_id,
     )
-    grouped: Dict[int, List[Any]] = {}
-    for row in chunked_in(
-        query, VariableVersion.variable_id, sorted(variable_ids)
-    ):
-        grouped.setdefault(int(row.variable_id), []).append(row)
+    for row in chunked_in(windowed, key_col, sorted(keys)):
+        grouped.setdefault(int(row.key), []).append(row)
+    missing = sorted(keys - set(grouped))
+    if since is None or release_id is None or not missing:
+        return grouped
+    sort_orders = load_release_sort_orders(query.session)
+    first, last = sort_orders[since], sort_orders[release_id]
+    for row in chunked_in(query, key_col, missing):
+        start = sort_orders.get(row.start_release_id, last + 1)
+        end = (
+            first + 1
+            if row.end_release_id is None
+            else sort_orders.get(row.end_release_id, first + 1)
+        )
+        if start <= last and end > first:
+            grouped.setdefault(int(row.key), []).append(row)
     return grouped
