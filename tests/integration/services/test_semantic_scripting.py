@@ -223,9 +223,19 @@ def test_selections_on_an_operation_are_ordered_and_combined(
             "6-5",
             "The result of operation x has no s component to select from.",
         ),
+        (
+            "{ox, c0010, default: 0}",
+            "0-3",
+            "Only rows, columns and sheets can be specified on operation x.",
+        ),
+        (
+            "{ox, interval: true}",
+            "0-3",
+            "Only rows, columns and sheets can be specified on operation x.",
+        ),
     ],
 )
-def test_a_selection_on_an_operation_must_exist_in_its_result(
+def test_an_invalid_selection_on_an_operation_is_rejected(
     fixture_session, selection, code, message
 ):
     result = SemanticService(fixture_session).validate(

@@ -898,10 +898,16 @@ class ASTVisitor(dpm_xlParserVisitor):
     def visitOpRef(self, ctx: dpm_xlParser.OpRefContext) -> VarID:
         ctx_list = list(ctx.getChildren())
         operation_ref: OperationRef = self._visit(ctx_list[0])
-        return self.create_var_id(
+        var_id = self.create_var_id(
             ctx_list=ctx_list,
             operation=operation_ref.operation_code,
         )
+        # Only rows, columns and sheets refine an operation's result.
+        if var_id.interval is not None or var_id.default is not None:
+            raise errors.SemanticError(
+                "0-3", operation_code=operation_ref.operation_code
+            )
+        return var_id
 
     def visitOperationRef(
         self, ctx: dpm_xlParser.OperationRefContext
