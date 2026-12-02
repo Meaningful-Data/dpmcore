@@ -394,8 +394,10 @@ def binary_check_interval(
             origin = (
                 None
                 if error_info is None
-                else "{}({})".format(
-                    error_info["op"], error_info["operand_name"]
+                else "{}({}, {})".format(
+                    error_info["op"],
+                    error_info["left_name"],
+                    error_info["right_name"],
                 )
             )
             raise SemanticError("3-5", origin=origin)

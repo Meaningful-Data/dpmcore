@@ -679,3 +679,30 @@ def test_group_target_overlapping_member_table_different_cell_remains_valid(
     assert result.is_valid, (
         f"Expected valid, but got error: {result.error_message}"
     )
+
+
+@pytest.mark.parametrize(
+    "op_expr",
+    [
+        "sqrt({r0010, c0010})",
+        "exp({r0010, c0010})",
+        "ln({r0010, c0010})",
+        "log({r0010, c0010}, 10)",
+        "power({r0010, c0010}, 2)",
+    ],
+)
+def test_math_operators_reject_interval_operands(op_expr, fixture_session):
+    """Math operators without interval support reject ``interval: true``."""
+    svc = SemanticService(fixture_session)
+    rejected = svc.validate(
+        f"with {{tC_08.01.a, interval: true}}: {op_expr} > 0",
+        release_code="4.2.1",
+    )
+    accepted = svc.validate(
+        f"with {{tC_08.01.a, interval: false}}: {op_expr} > 0",
+        release_code="4.2.1",
+    )
+
+    assert not rejected.is_valid
+    assert rejected.error_code == "3-5"
+    assert accepted.is_valid, accepted.error_message
