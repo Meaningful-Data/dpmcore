@@ -320,7 +320,7 @@ class DomainMembershipChecker(ASTTemplate):
         properties = data["property_id"]
         if properties.isnull().any():
             # A data point with no variable is a grey cell and is rejected
-            # with 1-17 before this pass; one with no property is unjudgeable.
+            # or dropped before this pass; one with no property is unjudgeable.
             return None
         property_ids = {int(value) for value in properties.unique()}
         resolved = self._domains_of_properties(property_ids)

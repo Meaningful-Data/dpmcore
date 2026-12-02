@@ -437,6 +437,7 @@ class TestCalculationsForModule:
             "module_version",
             "module_owner",
             "module_uri",
+            "framework_code",
             "format_version",
             "dpm_release",
             "dates",
@@ -451,7 +452,7 @@ class TestCalculationsForModule:
         assert ns["module_version"] == "1.0.0"
         assert ns["module_owner"] == "EBA"
         assert ns["format_version"] == "2.0"
-        assert "framework_code" not in ns
+        assert ns["framework_code"] == "CALCFW"
         assert "dependency_modules" not in ns
         assert ns["dpm_release"] == {
             "release": "8.0",

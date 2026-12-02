@@ -27,6 +27,7 @@ def _export():
             "module_version": "1.0.0",
             "module_owner": "EBA",
             "module_uri": _MODULE_URI,
+            "framework_code": "FW",
             "format_version": "2.0",
             "dpm_release": {
                 "release": "1.0",

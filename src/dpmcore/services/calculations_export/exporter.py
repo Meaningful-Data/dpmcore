@@ -140,7 +140,7 @@ class CalculationsExporter:
             release_id = module_meta["start_release_id"]
         window = reference_window(session, module_meta, release_id)
         module_owner = _module_owner(module_meta)
-        module_uri, _ = get_module_uri(session, module_vid)
+        module_uri, framework_code = get_module_uri(session, module_vid)
         release_info = get_release_info(session, release_id, publication_date)
 
         calculations = self._collect_calculations(
@@ -198,6 +198,7 @@ class CalculationsExporter:
             "module_version": module_meta["version_number"],
             "module_owner": module_owner,
             "module_uri": module_uri,
+            "framework_code": framework_code,
             "format_version": FORMAT_VERSION,
             "dpm_release": release_info,
             "dates": {
