@@ -20,6 +20,7 @@ from typing import (
     List,
     Literal,
     Mapping,
+    Optional,
     Sequence,
     Set,
     Tuple,
@@ -95,6 +96,7 @@ class DependencyResolver:
         release_id: The release the script is resolved at.
         filing_indicators: The codes of the filing indicators the
             preconditions of each validation need to be true.
+        since: The release the own version starts at.
     """
 
     def __init__(
@@ -104,6 +106,7 @@ class DependencyResolver:
         own_code: str,
         release_id: int,
         filing_indicators: Mapping[str, Sequence[str]],
+        since: Optional[int] = None,
     ) -> None:
         """Bind the resolver to the script's own module and release."""
         self.session = session
@@ -111,6 +114,7 @@ class DependencyResolver:
         self.own_code = own_code
         self.release_id = release_id
         self.filing_indicators = filing_indicators
+        self.since = since
         self._table_holders: Dict[str, Set[Tuple[int, str]]] = {}
         self._version_modules: Dict[int, Tuple[int, str]] = {}
         self._indicator_modules: Dict[str, Set[str]] = {}
@@ -354,7 +358,10 @@ class DependencyResolver:
                 self.session, missing, self.release_id
             )
             rows = modules_of_table_vids(
-                self.session, set(table_vids.values()), self.release_id
+                self.session,
+                set(table_vids.values()),
+                self.release_id,
+                self.since,
             )
             for table in missing:
                 self._table_holders[table] = {
@@ -381,6 +388,7 @@ class DependencyResolver:
                 self.session,
                 {variable["variable_id"] for variable in variables.values()},
                 self.release_id,
+                self.since,
             )
             for code in missing:
                 variable = variables.get(code)

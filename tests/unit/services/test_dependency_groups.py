@@ -451,7 +451,7 @@ class TestFilingIndicators:
         monkeypatch.setattr(
             dependency_groups,
             "modules_of_filing_indicators",
-            lambda session, variable_ids, release_id: {
+            lambda session, variable_ids, release_id, since: {
                 ids[code]: [
                     SimpleNamespace(module_id=mid, module_code=module)
                     for mid, module in modules
@@ -505,7 +505,7 @@ class TestScriptResolver:
         svc.session = MagicMock()
 
         resolver = svc._dependency_resolver(
-            SimpleNamespace(module_id=1, code="OWN"),
+            SimpleNamespace(module_id=1, code="OWN", start_release_id=1),
             1,
             [
                 ("{v_A} or {v_B}", ["v1"]),

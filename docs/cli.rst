@@ -606,7 +606,7 @@ the ones that *write* into it.
 The calculations are parsed as one script, reordered so a calculation
 always follows the ones it consumes, and serialized with every operand
 resolved to its datapoints. Two files are written: the export itself,
-with the module's URI in ``module_uri``, and a companion datapoint map
+with ``module_uri`` and ``framework_code``, and a companion datapoint map
 naming the cell behind every datapoint the calculations reference.
 
 The export follows Script Format 2.0. Its ``modules`` section describes
@@ -803,6 +803,11 @@ Each generated workbook contains:
     locations listed in the cell comment
   - Dimensional annotations below the grid (for column dimensions)
     and to the right (for row dimensions), colour-coded per dimension
+  - The modelling set on the table itself — the dimensions every one
+    of its cells inherits — in a **Whole table** block under the
+    title, one ``Dimension = Member`` line per dimension. Its box is
+    blue, to tell it from the grey sheet (Z-axis) header below it. It
+    is listed there only: the rows do not repeat it
   - Excel comments on headers and cells showing the variable IDs,
     identities and dimensional categorisations (``Dimension = Member``)
   - Outline groups for expanding/collapsing hierarchical rows and columns

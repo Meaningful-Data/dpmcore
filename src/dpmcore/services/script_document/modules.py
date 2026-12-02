@@ -609,6 +609,7 @@ class _ModulesBuilder:
         self.own_vids = [self.own_vid, *(int(vid) for vid in ghost_vids)]
         self.own_code = own["code"]
         self.own_module_id = own["module_id"]
+        self.own_start = own.get("start_release_id")
         self.window = window
         self.statement_windows = statement_windows
         self.module_uri = module_uri
@@ -728,7 +729,10 @@ class _ModulesBuilder:
                 base if base in common or not common else max(common)
             )
         holders = modules_of_table_vids(
-            self.session, set(self._base_vid.values()), self.release_id
+            self.session,
+            set(self._base_vid.values()),
+            self.release_id,
+            self.own_start,
         )
         shifted: Dict[Tuple[int, Any], Set[str]] = {}
         for read in reads:
@@ -792,7 +796,7 @@ class _ModulesBuilder:
         if not wanted:
             return
         holders = modules_of_filing_indicators(
-            self.session, wanted, self.release_id
+            self.session, wanted, self.release_id, self.own_start
         )
         undeclared = sorted(wanted - set(holders))
         if undeclared:

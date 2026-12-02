@@ -32,7 +32,7 @@ from dpmcore.dpm_xl.utils.tokens import (
     SEVERITY_WARNING,
     VALID_SEVERITIES,
 )
-from dpmcore.errors import InternalError
+from dpmcore.errors import InternalError, Invalid
 from dpmcore.services._parameters import (
     accumulate_ast_parameters,
     merge_parameters,
@@ -69,6 +69,29 @@ _TABLE_CODE_NORMALIZER = re.compile(r"^([A-Z]+)_(\d+)_(\d+)$")
 _DEFAULT_FROM_DATE = "2001-01-01"
 _ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _DATA_FIELDS_TO_STRIP = ("data_type", "cell_code", "table_code", "table_vid")
+
+# Operator symbols of the AST nodes whose operator is fixed by their
+# class. Their ``op`` attribute stays unset after semantic analysis;
+# only ``MLGeneration`` fills it in, with these same symbols.
+_CLASS_OPERATOR_SYMBOLS: Dict[str, str] = {
+    "CondExpr": "if-then-else",
+    "FilterOp": "filter",
+    "TimeShiftOp": "time_shift",
+    "WhereClauseOp": "where",
+    "GetOp": "get",
+    "RenameOp": "rename",
+    "SubOp": "sub",
+}
+
+# Symbols the ``Operator`` table gives to two operators, told apart by
+# ``Name`` the way ``MLGeneration`` does: ``+`` is both Unary plus and
+# Addition, ``-`` both Unary minus and Subtraction.
+_SHARED_SYMBOL_OPERATOR_NAMES: Dict[Tuple[str, str], str] = {
+    ("UnaryOp", "+"): "Unary plus",
+    ("UnaryOp", "-"): "Unary minus",
+    ("BinOp", "+"): "Addition",
+    ("BinOp", "-"): "Subtraction",
+}
 
 
 @dataclass(frozen=True)
@@ -150,17 +173,21 @@ class _PreparedExpression:
 
     ``error`` is set when the expression cannot become a declarable
     operation — it failed semantic validation, what it reads cannot be
-    collected, or its precondition is one that cannot be written
-    (#338). All are reported the same
+    collected, its precondition is one that cannot be written (#338),
+    or its root is not an operator the script can declare. All are
+    reported the same
     way, through ``failed_operations``, and all must be caught before
     the caller accumulates anything for the operation: a skip afterwards
     would leave its tables, parameters and operation entry in the
     script.
+
+    ``root_operator_id`` is always set when ``error`` is not.
     """
 
     result: Any = None
     ast: Any = None
     reads: List[Read] = field(default_factory=list)
+    root_operator_id: Optional[int] = None
     error: Optional[str] = None
 
 
@@ -318,8 +345,9 @@ class ASTGeneratorService:
             Script Format 2.0 document, or ``None`` on failure),
             ``error`` (str or ``None``), and ``failed_operations`` (a
             ``{validation_code: error_message}`` map of expressions
-            skipped due to semantic errors, or because their
-            precondition cannot be written).
+            skipped due to semantic errors, because their
+            precondition cannot be written, or because they are not
+            an operation the script can declare).
         """
         session = self.session
         if (
@@ -394,6 +422,7 @@ class ASTGeneratorService:
                     self._semantic,
                     expr,
                     release_id,
+                    session,
                     gate_failure=gates.failures.get(code),
                 )
                 if prepared.error is not None:
@@ -409,7 +438,8 @@ class ASTGeneratorService:
                 except UnsupportedNode as exc:
                     failed_operations[code] = str(exc)
                     continue
-                root_operator_id = self._resolve_root_operator_id(ast, session)
+                # Set whenever there is no error (see _PreparedExpression).
+                root_operator_id = cast(int, prepared.root_operator_id)
 
                 try:
                     scope_error = self._process_operation(
@@ -889,6 +919,7 @@ class ASTGeneratorService:
             self._build_precondition_index(
                 preconditions, required_precondition_codes
             ),
+            since=mv.start_release_id,
         )
 
     def _build_modules(
@@ -1075,7 +1106,7 @@ class ASTGeneratorService:
             # duplicated rather than shared, it's a handful of lines
             # (see dpmcore#364).
             prepared = self._prepare_expression(
-                self._semantic, expr, release_id, gate_failure=None
+                self._semantic, expr, release_id, session, gate_failure=None
             )
             if prepared.error is not None:
                 return None, [], [], None, prepared.error, None
@@ -1084,12 +1115,11 @@ class ASTGeneratorService:
             # root expression always renders as an object.
             ast_dict = cast(Dict[str, Any], serialize_ast(ast))
             parameters = result.parameters
-            root_operator_id = self._resolve_root_operator_id(ast, session)
             return (
                 ast_dict,
                 parameters,
                 prepared.reads,
-                root_operator_id,
+                prepared.root_operator_id,
                 None,
                 ast,
             )
@@ -2822,28 +2852,13 @@ class ASTGeneratorService:
         return {code: per_code.get(code, default) for code in validation_codes}
 
     @staticmethod
-    def _resolve_root_operator_id(ast: Any, session: "Session") -> int:
-        """Resolve the OperatorID at the root of an expression AST.
+    def _root_node(ast: Any) -> Any:
+        """Walk past the structural wrappers down to the expression root.
 
-        Walks past structural wrappers (``Start``, ``WithExpression``,
-        ``PersistentAssignment`` / ``TemporaryAssignment``) down to the
-        first node carrying an ``op`` attribute, then looks up
-        ``Operator.OperatorID`` by ``Symbol`` via the same DataFrame
-        ``MLGeneration.create_operation_node`` uses.
-
-        ``ParExpr`` is treated as the operator itself (Symbol ``()``,
-        OperatorID 37 in the reference operator table), mirroring pydpm:
-        an expression whose body is wrapped in parentheses roots at the
-        paren operator, not at the operator inside. ``CondExpr`` and
-        ``ParExpr`` carry no ``op`` attribute but map to fixed synthetic
-        symbols.
-
-        Raises ``RuntimeError`` if no operator is resolvable.
+        The wrappers are ``Start``, ``WithExpression`` and
+        ``PersistentAssignment`` / ``TemporaryAssignment``.
         """
-        from dpmcore.dpm_xl.model_queries import OperatorQuery
-
         node: Any = ast
-        # Walk through wrappers down to the operator node.
         for _ in range(64):  # bounded to avoid runaway recursion
             class_name = type(node).__name__
             if class_name == "Start":
@@ -2860,28 +2875,78 @@ class ASTGeneratorService:
                 node = node.right
                 continue
             break
+        return node
 
-        class_name = type(node).__name__
+    @staticmethod
+    def _operator_symbol(node: Any) -> Optional[str]:
+        """Return the symbol of the operator *node* applies, if any.
+
+        ``None`` means *node* applies no operator at all: a selection,
+        a constant, a reference.
+        """
         op_symbol = getattr(node, "op", None)
-        if not op_symbol and class_name == "CondExpr":
-            # CondExpr carries no ``op`` attribute; its operator is fixed.
-            op_symbol = "if-then-else"
-        elif not op_symbol and class_name == "ParExpr":
-            # ParExpr carries no ``op`` attribute either; the root of
-            # a body wrapped in parentheses is the paren operator, not
-            # the operator inside. pydpm serialises this as OperatorID 37.
+        if op_symbol:
+            return str(op_symbol)
+        return _CLASS_OPERATOR_SYMBOLS.get(type(node).__name__)
+
+    @staticmethod
+    def _resolve_root_operator_id(ast: Any, session: "Session") -> int:
+        """Resolve the OperatorID at the root of an expression AST.
+
+        Walks past structural wrappers (see ``_root_node``) down to the
+        expression root, then looks up ``Operator.OperatorID`` by
+        ``Symbol`` via the same DataFrame
+        ``MLGeneration.create_operation_node`` uses. A symbol the table
+        gives to two operators (``+``, ``-``) is told apart by ``Name``,
+        as ``MLGeneration`` does.
+
+        ``ParExpr`` is treated as the operator itself (Symbol ``()``,
+        OperatorID 37 in the reference operator table), mirroring pydpm:
+        an expression whose body is wrapped in parentheses roots at the
+        paren operator, not at the operator inside. The parentheses must
+        still wrap an operation, though: ``({tC_00.01})`` is as much a
+        bare selection as ``{tC_00.01}``.
+
+        Raises:
+            Invalid: when the root applies no operator (a bare
+                selection or constant, with or without parentheses), or
+                its operator has no row in the ``Operator`` table (e.g.
+                ``nvl``).
+        """
+        from dpmcore.dpm_xl.model_queries import OperatorQuery
+
+        root = ASTGeneratorService._root_node(ast)
+        inner = root
+        while type(inner).__name__ == "ParExpr":
+            inner = inner.expression
+        inner_symbol = ASTGeneratorService._operator_symbol(inner)
+        if inner_symbol is None:
+            raise Invalid(
+                "Cannot resolve root operator",
+                f"the expression root {type(inner).__name__!r} "
+                "is not an operation",
+            )
+
+        name: Optional[str] = None
+        if inner is not root:
+            # The parentheses are the root; what they wrap only had to
+            # be an operation.
             op_symbol = "()"
-        if not op_symbol:
-            raise RuntimeError(
-                f"Cannot resolve root operator: AST root "
-                f"{class_name!r} has no 'op' attribute."
+        else:
+            op_symbol = inner_symbol
+            name = _SHARED_SYMBOL_OPERATOR_NAMES.get(
+                (type(root).__name__, op_symbol)
             )
 
         df = OperatorQuery.get_operators(session)
-        matches = df[df["Symbol"] == op_symbol]["OperatorID"].values
+        selected = df["Symbol"] == op_symbol
+        if name is not None:
+            selected &= df["Name"] == name
+        matches = df[selected]["OperatorID"].values
         if len(matches) == 0:
-            raise RuntimeError(
-                f"No OperatorID found for symbol {op_symbol!r}."
+            raise Invalid(
+                "Cannot resolve root operator",
+                f"no Operator has the symbol {op_symbol!r}",
             )
         return int(matches[0])
 
@@ -3828,15 +3893,21 @@ extract_precondition_codes`, shared with
         semantic: SemanticService,
         expr: str,
         release_id: int,
+        session: "Session",
         gate_failure: Optional[str] = None,
     ) -> _PreparedExpression:
-        """Validate *expr* and read what it reads, and at which periods.
+        """Validate *expr*, then read what it reads and its root operator.
 
         ``validate()`` runs the per-expression scope check: a parameter
         referenced here must not clash with the declared type of a
         co-scoped operation already persisted in the DB (raises 3-8).
         ``_accumulate_parameters`` in the caller is complementary — it
         catches conflicts between two expressions in the same script.
+
+        A semantically valid expression can still be no operation at
+        all, so the root operator is resolved here too: one that cannot
+        be resolved rejects just this expression, never the whole
+        module (#484).
 
         ``gate_failure`` is the reason the operation's precondition
         cannot be written, when there is one (see
@@ -3856,8 +3927,9 @@ extract_precondition_codes`, shared with
                 result=result,
                 ast=ast,
                 reads=self._extract_reads(ast),
+                root_operator_id=self._resolve_root_operator_id(ast, session),
             )
-        except _UnreadableOperation as exc:
+        except (_UnreadableOperation, Invalid) as exc:
             return _PreparedExpression(error=str(exc))
 
     def _extract_reads(self, ast: Any) -> List[Read]:
