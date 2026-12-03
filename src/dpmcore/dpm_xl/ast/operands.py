@@ -626,6 +626,16 @@ class OperandsChecking(ASTTemplate, ABC):
         if node.is_table_group:
             raise errors.SemanticError("1-10", table=node.table)
 
+        # A selection on an operation reads no table (nor ``with`` context):
+        # InputAnalyzer resolves its arguments against the operation's result.
+        if node.operation is not None:
+            self.visit_OperationRef(
+                OperationRef(operation_code=node.operation)
+            )
+            node.label = generate_new_label()
+            set_operand_label(node.label, node)
+            return
+
         if self.partial_selection:
             for attribute in operand_elements:
                 if (
