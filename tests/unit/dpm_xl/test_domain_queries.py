@@ -334,3 +334,48 @@ class TestCellSubcategories:
         assert (
             SubCategoryQuery.get_subcategory_signatures(session, [60], 1) == {}
         )
+
+
+class TestBeforeTheGlossary:
+    """A release older than every glossary row reads its first release.
+
+    DPM 4.4 has tables back to release 2.0 but no glossary before 3.4
+    (#495). Release 0 here predates every row of the seed, which all
+    start at release 1.
+    """
+
+    @pytest.fixture
+    def older(self, session):
+        session.add(
+            Release(
+                release_id=0,
+                code="3.3",
+                date=date(2023, 12, 1),
+                status="Final",
+            )
+        )
+        session.commit()
+        return 0
+
+    def test_items_are_found(self, session, older):
+        found = ItemCategoryQuery.get_items(session, ["eba_qFI:qx1"], older)
+
+        assert list(found["Signature"]) == ["eba_qFI:qx1"]
+
+    def test_an_item_keeps_its_domain(self, session, older):
+        assert ItemCategoryQuery.get_item_domains(
+            session, ["eba_qFI:qx1"], older
+        ) == {"eba_qFI:qx1": {"qFI"}}
+
+    def test_a_property_keeps_its_domain_and_members(self, session, older):
+        domains = PropertyCategoryQuery.get_property_domains(
+            session, [91], older
+        )[91]
+
+        assert domains.own == frozenset({"qTU"})
+        assert domains.members == frozenset({"qFI", "qAI"})
+
+    def test_a_subcategory_keeps_its_items(self, session, older):
+        assert SubCategoryQuery.get_subcategory_signatures(
+            session, [60], older
+        ) == {60: {"eba_qFI:qx1"}}

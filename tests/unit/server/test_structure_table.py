@@ -726,6 +726,62 @@ class TestFactVariableEnumeration:
         assert v2_codes == {"BOND", "DEPOSIT", "SHARE"}
 
 
+class TestBeforeTheGlossary:
+    """A table older than the glossary reads its first release (#495).
+
+    DPM 4.4 has tables back to release 2.0 but no glossary row before
+    3.4. Here release 3.2 predates every glossary row (they start at
+    3.3), and the first table version is moved back to start there.
+    """
+
+    @pytest.fixture
+    def older_client(self, seeded_engine):
+        from starlette.testclient import TestClient
+
+        session = Session(bind=seeded_engine)
+        session.add(
+            Release(
+                release_id=0,
+                code="3.2",
+                date=date(2023, 6, 1),
+                status="Final",
+                is_current=False,
+            )
+        )
+        session.query(TableVersion).filter(
+            TableVersion.table_vid == 1000
+        ).update({"start_release_id": 0})
+        session.query(VariableVersion).filter(
+            VariableVersion.variable_vid == 8888
+        ).update({"start_release_id": 0})
+        session.commit()
+        session.close()
+        return TestClient(
+            create_app("sqlite:///:memory:", engine=seeded_engine)
+        )
+
+    @staticmethod
+    def _codes(table):
+        items = table["factVariables"][0]["enumeration"]["items"]
+        return {i["code"] for i in items}
+
+    def test_the_enumeration_keeps_its_items(self, older_client):
+        resp = older_client.get("/api/v1/structure/table/EBA/F_01.01/3.2")
+        table = resp.json()["data"]["tables"][0]
+
+        assert self._codes(table) == {"LOAN", "BOND"}
+
+    def test_the_release_wildcard_keeps_them_too(self, older_client):
+        """``*`` reads each table version at its own start release."""
+        resp = older_client.get("/api/v1/structure/table/EBA/F_01.01/*")
+        by_vid = {
+            t["tableVersionId"]: t for t in resp.json()["data"]["tables"]
+        }
+
+        assert by_vid[1000]["release"] == "3.2"
+        assert self._codes(by_vid[1000]) == {"LOAN", "BOND"}
+
+
 class TestKeyVariables:
     def test_key_variable_present_and_separated(self, client):
         resp = client.get("/api/v1/structure/table/EBA/F_01.01/3.4")

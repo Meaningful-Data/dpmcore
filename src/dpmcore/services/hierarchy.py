@@ -8,10 +8,12 @@ from sqlalchemy import and_, join
 from sqlalchemy.orm import aliased
 
 from dpmcore.dpm_xl.utils.filters import (
+    clamp_to_glossary,
     filter_active_only,
     filter_by_date,
     filter_by_release,
     filter_item_version,
+    load_glossary_sort_orders,
     resolve_release_id,
 )
 from dpmcore.orm.glossary import (
@@ -492,12 +494,16 @@ class HierarchyService:
         ref_release_id = (
             release_id if release_id is not None else tv.start_release_id
         )
-        sort_orders = load_release_sort_orders(self.session)
+        sort_orders, floor = load_glossary_sort_orders(self.session)
         ref_sort_order = (
             sort_orders.get(ref_release_id)
             if ref_release_id is not None
             else None
         )
+        # A table older than the glossary reads it as of its first
+        # release (DPM 4.4 tables reach back to 2.0, its glossary 3.4).
+        if ref_sort_order is not None:
+            ref_sort_order = clamp_to_glossary(ref_sort_order, floor)
 
         iccp = aliased(ItemCategory)
         icci = aliased(ItemCategory)

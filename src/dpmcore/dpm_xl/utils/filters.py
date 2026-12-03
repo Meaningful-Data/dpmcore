@@ -10,6 +10,14 @@ is no longer monotonic (4.2.1 has ``ReleaseID = 1010000003``). Dates are
 unique and follow the version lineage, so ordering by date works for
 every ``code`` format — including EBA's four-segment codes and
 non-versioned working releases — without parsing the code.
+
+The glossary (``ItemCategory``, ``PropertyCategory``,
+``SubCategoryVersion``, ``CompoundItemContext`` and
+``SupercategoryComposition``) starts later than the rest of the model:
+in DPM 4.4, tables and modules reach back to release 2.0 while no
+glossary row starts before 3.4. A release older than the glossary reads
+it as of its first release — pass ``glossary=True`` to the window
+helpers, or clamp a sort order with :func:`clamp_to_glossary`.
 """
 
 from datetime import datetime
@@ -128,6 +136,8 @@ def filter_by_release(
     end_col: Any,
     release_id: Optional[int] = None,
     active_only_fallback: bool = False,
+    *,
+    glossary: bool = False,
 ) -> Any:
     """Filter a query by DPM release versioning logic.
 
@@ -158,6 +168,9 @@ def filter_by_release(
         active_only_fallback: When True and ``release_id`` is None,
             apply :func:`filter_active_only` instead of returning the
             query unchanged.
+        glossary: The columns window a glossary table. A
+            ``release_id`` older than the glossary's first release is
+            read as that first release (see :func:`clamp_to_glossary`).
 
     Returns:
         Filtered query.
@@ -190,6 +203,7 @@ def filter_by_release(
             start_col=start_col,
             end_col=end_col,
             release_id=release_id,
+            glossary=glossary,
         )
     )
 
@@ -199,6 +213,8 @@ def release_window_condition(
     start_col: Any,
     end_col: Any,
     release_id: Optional[int] = None,
+    *,
+    glossary: bool = False,
 ) -> Any:
     """Return the release-window predicate as a standalone expression.
 
@@ -215,6 +231,8 @@ def release_window_condition(
         release_id: Release ID to filter for. ``None`` yields the
             "currently active" predicate :func:`filter_active_only`
             applies.
+        glossary: The columns window a glossary table; see
+            :func:`filter_by_release`.
 
     Returns:
         SQLAlchemy boolean expression.
@@ -224,7 +242,7 @@ def release_window_condition(
             ``Release`` row.
     """
     (condition,) = release_window_conditions(
-        session, [(start_col, end_col)], release_id
+        session, [(start_col, end_col)], release_id, glossary=glossary
     )
     return condition
 
@@ -233,6 +251,8 @@ def release_window_conditions(
     session: "Session",
     windows: Sequence[Tuple[Any, Any]],
     release_id: Optional[int] = None,
+    *,
+    glossary: bool = False,
 ) -> List[Any]:
     """One predicate per ``(start_col, end_col)``, from one release load.
 
@@ -248,6 +268,8 @@ def release_window_conditions(
             for, in order.
         release_id: Release ID to filter for; ``None`` yields the
             "currently active" predicate for each window.
+        glossary: Every window is on a glossary table; see
+            :func:`filter_by_release`.
 
     Returns:
         One SQLAlchemy boolean expression per entry of *windows*.
@@ -256,7 +278,11 @@ def release_window_conditions(
         ValueError: If ``release_id`` does not correspond to a known
             ``Release`` row.
     """
-    sort_orders = load_release_sort_orders(session)
+    floor: Optional[int] = None
+    if glossary and release_id is not None:
+        sort_orders, floor = load_glossary_sort_orders(session)
+    else:
+        sort_orders = load_release_sort_orders(session)
     # A row ending at an "always latest" release (undated or
     # non-chronological) is still open even when queried at that release.
     perpetual_ids = release_ids_for_sort_order(
@@ -271,7 +297,9 @@ def release_window_conditions(
     # Order releases by date. compute_sort_order already handles
     # non-chronological types like "Playground"; this only compares the
     # order it produced. An unknown release_id raises.
-    target_sort_order = sort_order_from(sort_orders, release_id)
+    target_sort_order = clamp_to_glossary(
+        sort_order_from(sort_orders, release_id), floor
+    )
     start_ids = release_ids_for_sort_order(sort_orders, le=target_sort_order)
     end_ids = release_ids_for_sort_order(sort_orders, gt=target_sort_order)
     return [
@@ -285,6 +313,69 @@ def release_window_conditions(
         )
         for start_col, end_col in windows
     ]
+
+
+def load_glossary_sort_orders(
+    session: "Session",
+) -> Tuple[Dict[int, int], Optional[int]]:
+    """Release sort orders and the glossary's first release, in one query.
+
+    The first release is the earliest one any ``ItemCategory`` row
+    starts at -- 3.4 in DPM 4.4, whose tables reach back to 2.0. A
+    working release (undated or ``"playground"``) ranks as the latest,
+    so draft rows never lower it. Both come from the same statement as
+    :func:`load_release_sort_orders`, so reading a glossary window costs
+    no extra round-trip.
+
+    Args:
+        session: Open SQLAlchemy session.
+
+    Returns:
+        ``(sort_orders, floor)``: the mapping
+        :func:`load_release_sort_orders` returns, and the floor's sort
+        order -- ``None`` when the glossary is empty.
+    """
+    # Local imports keep utils side of the dependency graph clean.
+    from sqlalchemy import case, select
+
+    from dpmcore.orm.glossary import ItemCategory
+    from dpmcore.orm.infrastructure import Release
+
+    starts_glossary = case(
+        (
+            Release.release_id.in_(select(ItemCategory.start_release_id)),
+            True,
+        ),
+        else_=False,
+    )
+    rows = session.query(
+        Release.release_id, Release.date, Release.type, starts_glossary
+    ).all()
+    sort_orders = {rid: compute_sort_order(d, t) for rid, d, t, _ in rows}
+    floor = min(
+        (sort_orders[rid] for rid, _d, _t, starts in rows if starts),
+        default=None,
+    )
+    return sort_orders, floor
+
+
+def clamp_to_glossary(sort_order: int, floor: Optional[int]) -> int:
+    """Raise *sort_order* to the glossary's first release.
+
+    A release older than the glossary reads it as of its first release,
+    so the glossary rows in force there still describe the older tables
+    that use them. A release at or after the floor is returned as is,
+    and so is every release of a database whose glossary is empty.
+
+    Args:
+        sort_order: The requested release's sort order.
+        floor: The glossary's first release, from
+            :func:`load_glossary_sort_orders`.
+
+    Returns:
+        ``max(sort_order, floor)``.
+    """
+    return sort_order if floor is None else max(sort_order, floor)
 
 
 def filter_active_only(query: Any, end_col: Any) -> Any:

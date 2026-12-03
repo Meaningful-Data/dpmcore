@@ -275,6 +275,7 @@ def _direct_members(
         end_col=SupercategoryComposition.end_release_id,
         release_id=release_id,
         active_only_fallback=True,
+        glossary=True,
     )
     members: Dict[Any, Set[Any]] = {}
     for row in chunked_in(query, key_col, keys):

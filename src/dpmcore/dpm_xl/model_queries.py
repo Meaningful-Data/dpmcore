@@ -287,7 +287,9 @@ def _enumerated_domains(
                 SupercategoryComposition.end_release_id,
             )
         )
-    conditions = release_window_conditions(session, windows, release_id)
+    conditions = release_window_conditions(
+        session, windows, release_id, glossary=True
+    )
 
     query = (
         session.query(
@@ -394,6 +396,7 @@ class ItemCategoryQuery:
                 start_col=ItemCategory.start_release_id,
                 end_col=ItemCategory.end_release_id,
                 release_id=release_id,
+                glossary=True,
             )
         else:
             query = query.filter(ItemCategory.end_release_id.is_(None))
@@ -697,6 +700,7 @@ class SubCategoryQuery:
             end_col=ItemCategory.end_release_id,
             release_id=release_id,
             active_only_fallback=True,
+            glossary=True,
         )
         signatures: dict[int, set[str]] = {}
         for row in chunked_in(
@@ -3303,6 +3307,7 @@ class ViewKeyComponentsQuery:
             end_col=ItemCategory.end_release_id,
             release_id=release_id,
             active_only_fallback=True,
+            glossary=True,
         )
         query = filter_by_release(
             query,
@@ -3389,6 +3394,7 @@ class ViewOpenKeysQuery:
             end_col=ItemCategory.end_release_id,
             release_id=release_id,
             active_only_fallback=True,
+            glossary=True,
         )
         query = query.distinct()
         return read_sql_with_connection(query.statement, session)
