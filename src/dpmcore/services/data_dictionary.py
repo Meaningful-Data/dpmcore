@@ -458,6 +458,7 @@ class DataDictionaryService:
                 release_id=release_id,
                 start_col=ItemCategory.start_release_id,
                 end_col=ItemCategory.end_release_id,
+                glossary=True,
             )
         else:
             q = filter_active_only(q, ItemCategory.end_release_id)
@@ -488,6 +489,7 @@ class DataDictionaryService:
                 release_id=release_id,
                 start_col=ItemCategory.start_release_id,
                 end_col=ItemCategory.end_release_id,
+                glossary=True,
             )
 
         q = q.order_by(ItemCategory.code, ItemCategory.signature)

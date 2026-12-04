@@ -566,6 +566,21 @@ class TestLeaves:
         with pytest.raises(UnsupportedDbAst):
             _build(session)
 
+    def test_scalar_leaf_older_than_the_glossary(self, session):
+        """A release older than the glossary reads its first release.
+
+        DPM 4.4 has no glossary row before 3.4, but tables back to 2.0
+        (#495). Release 0 predates the item's only row, at release 1.
+        """
+        session.add(Release(release_id=0, code="0.9", date=date(2023, 1, 1)))
+        _add_item_category(session, 700, code="i1", signature="sig1")
+        _add_node(session, 2, is_leaf=True)
+        _add_ref(session, 1, node_id=2, kind="item", item_id=700)
+        _wrap_unary(session, 2)
+
+        ast_dict, _ = build_ast_dict_from_db(session, OPERATION_VID, 0)
+        assert ast_dict["operand"]["item"] == "sig1"
+
     def test_set_leaf_with_multiple_items(self, session):
         _add_item_category(session, 700, code="i1", signature="sig1")
         _add_item_category(session, 701, code="i2", signature="sig2")

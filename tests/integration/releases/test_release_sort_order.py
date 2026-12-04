@@ -967,6 +967,16 @@ def non_monotonic_id_session(memory_session):
                 start_release_id=1010000050,
                 end_release_id=None,
             ),
+            # The glossary itself starts at 4.2; a release older than
+            # it would read the glossary's first release instead (#495).
+            ItemCategory(
+                item_id=2,
+                signature="eba_qEH:qx0001",
+                code="qx0001",
+                category_id=1,
+                start_release_id=1,
+                end_release_id=None,
+            ),
             Table(table_id=1),
             TableVersion(
                 table_vid=1,

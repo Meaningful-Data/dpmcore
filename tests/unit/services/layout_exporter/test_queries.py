@@ -41,6 +41,7 @@ from dpmcore.orm.infrastructure import Release
 from dpmcore.services.layout_exporter.models import ReleaseWindow
 from dpmcore.services.layout_exporter.queries import (
     _load_member_codes,
+    _pick_in_window,
     load_categorisations,
 )
 
@@ -258,3 +259,58 @@ class TestCategorisations:
         assert by_dimension["ATY"].domain_code == "ASSET_TYPE"
         assert by_dimension["OTH"].member_code == "OTHER_CODE"
         assert by_dimension["OTH"].domain_code == "OTHER"
+
+
+class TestBeforeTheGlossary:
+    """A window that closes by the glossary's first release (#495).
+
+    DPM 4.4 has module versions back to release 2.0 but no glossary row
+    before 3.4, so such a window would match no code at all. It is read
+    as of the glossary's first release instead.
+    """
+
+    # Releases 0..3 at sort orders 10..40; the glossary starts at 1.
+    SORT_ORDERS = {0: 10, 1: 20, 2: 30, 3: 40}
+    FLOOR = 20
+    ROWS = [("k", 1, 2, "OLD"), ("k", 2, None, "NEW")]
+
+    def _pick(self, window, floor=FLOOR):
+        return _pick_in_window(self.ROWS, self.SORT_ORDERS, window, floor)
+
+    @pytest.mark.parametrize(
+        "window",
+        [
+            ReleaseWindow(start_release_id=0, end_release_id=1),
+            ReleaseWindow(start_release_id=None, end_release_id=0),
+        ],
+        ids=["ends-at-the-floor", "ends-before-it"],
+    )
+    def test_an_older_window_reads_the_first_release(self, window):
+        assert self._pick(window) == {"k": "OLD"}
+        assert self._pick(window, floor=None) == {}
+
+    @pytest.mark.parametrize(
+        "window",
+        [
+            ReleaseWindow(start_release_id=0, end_release_id=3),
+            ReleaseWindow(start_release_id=2),
+            OPEN,
+        ],
+        ids=["straddles-the-floor", "after-it", "open"],
+    )
+    def test_any_other_window_is_unchanged(self, window):
+        assert self._pick(window) == self._pick(window, floor=None)
+
+    def test_a_module_older_than_the_glossary_keeps_its_codes(self, session):
+        session.add(Release(release_id=0, code="0.0", date=date(2020, 1, 1)))
+        session.commit()
+
+        members = load_categorisations(
+            session,
+            {900},
+            ReleaseWindow(start_release_id=0, end_release_id=1),
+        )
+
+        by_dimension = {m.dimension_code: m for m in members[900]}
+        assert by_dimension["ATY"].member_code == "SHARE"
+        assert by_dimension["ATY"].domain_code == "ASSET_TYPE"

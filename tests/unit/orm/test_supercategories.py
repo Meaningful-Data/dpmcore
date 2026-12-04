@@ -248,3 +248,43 @@ class TestCompositions:
 
         assert load_supercategory_compositions(session, set()) == {}
         session.query.assert_not_called()
+
+
+class TestBeforeTheGlossary:
+    """A release older than the glossary reads its first release (#495).
+
+    DPM 4.4 has tables back to release 2.0 but no glossary row before
+    3.4. Release 0 predates the glossary, which starts at release 1.
+    """
+
+    @pytest.fixture
+    def older(self, session):
+        from dpmcore.orm.glossary import ItemCategory
+
+        session.add_all(
+            [
+                Release(
+                    release_id=0,
+                    code="1.0",
+                    date=date(2023, 12, 1),
+                    status="Final",
+                ),
+                ItemCategory(
+                    item_id=10, code="x1", start_release_id=1, category_id=1
+                ),
+            ]
+        )
+        session.commit()
+        return 0
+
+    def test_the_first_releases_members_are_returned(self, session, older):
+        assert load_supercategory_members(
+            session, {SUPER}, release_id=older
+        ) == load_supercategory_members(session, {SUPER}, release_id=1)
+
+    def test_nesting_is_followed_too(self, session, older):
+        members = load_supercategory_members(
+            session, {OUTER}, release_id=older
+        )
+
+        assert members == {OUTER: {SUPER, ALPHA}}

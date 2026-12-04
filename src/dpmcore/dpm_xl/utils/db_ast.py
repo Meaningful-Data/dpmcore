@@ -798,6 +798,7 @@ class _Builder:
             start_col=ItemCategory.start_release_id,
             end_col=ItemCategory.end_release_id,
             release_id=self._release_id,
+            glossary=True,
         )
         row = query.first()
         value = getattr(row, field_name) if row is not None else None

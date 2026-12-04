@@ -457,6 +457,46 @@ class TestEnumeration:
         assert p["enumeration"] is None
 
 
+class TestBeforeTheGlossary:
+    """A release older than the glossary reads its first release (#495).
+
+    DPM 4.4 has tables back to release 2.0 but no glossary row before
+    3.4. Here release 3.9 predates every glossary row (they start at
+    4.0).
+    """
+
+    @pytest.fixture
+    def older_client(self, seeded_engine):
+        from starlette.testclient import TestClient
+
+        session = Session(bind=seeded_engine)
+        session.add(
+            Release(
+                release_id=0,
+                code="3.9",
+                date=date(2023, 6, 1),
+                status="Final",
+                is_current=False,
+            )
+        )
+        session.commit()
+        session.close()
+        return TestClient(
+            create_app("sqlite:///:memory:", engine=seeded_engine)
+        )
+
+    def test_a_property_is_found_with_its_enumeration(self, older_client):
+        resp = older_client.get("/api/v1/structure/property/EBA/ASSET/3.9")
+        assert resp.status_code == 200
+        p = resp.json()["data"]["properties"][0]
+
+        assert p["code"] == "ASSET"
+        assert {i["code"] for i in p["enumeration"]["items"]} == {
+            "LOAN",
+            "BOND",
+        }
+
+
 class TestAllProperties:
     def test_wildcard_id_lists_all(self, client):
         resp = client.get("/api/v1/structure/property/EBA/*/4.0")

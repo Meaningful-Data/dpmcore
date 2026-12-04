@@ -273,6 +273,7 @@ def _pick_in_window(
     rows: list[tuple[Any, int, Optional[int], Any]],
     sort_orders: dict[int, int],
     window: ReleaseWindow,
+    floor: Optional[int] = None,
 ) -> dict[Any, Any]:
     """Choose one version of each versioned row for a release window.
 
@@ -286,6 +287,12 @@ def _pick_in_window(
     starts inside the window, the one in force when the window opened
     is used. Versions that had already ended by then, and versions that
     only start after the window closes, are ignored.
+
+    A window that closes by *floor* -- the glossary's first release,
+    see :func:`~dpmcore.dpm_xl.utils.filters.load_glossary_sort_orders`
+    -- predates
+    every row, so it is read as of the floor instead: DPM 4.4 has module
+    versions back to release 2.0, but no glossary row before 3.4.
 
     Releases are ordered by date, not by ID (see
     :mod:`dpmcore.orm.release_sort_order`); ties on the "latest"
@@ -313,6 +320,11 @@ def _pick_in_window(
     # same exception ``filter_by_release`` makes via its perpetual IDs.
     if window_end == _LATEST:
         window_end = None
+    # Read a window that is over by the floor at the floor itself. Sort
+    # orders are distinct date ordinals, so ``floor + 1`` admits the
+    # rows starting at the floor and no later one.
+    if floor is not None and window_end is not None and window_end <= floor:
+        window_start, window_end = floor, floor + 1
 
     best: dict[Any, tuple[int, int]] = {}
     chosen: dict[Any, Any] = {}
@@ -333,6 +345,18 @@ def _pick_in_window(
         best[key] = rank
         chosen[key] = payload
     return chosen
+
+
+def _pick_glossary_rows(
+    session: Session,
+    rows: list[tuple[Any, int, Optional[int], Any]],
+    window: ReleaseWindow,
+) -> dict[Any, Any]:
+    """:func:`_pick_in_window` for glossary rows, floored at the glossary."""
+    from dpmcore.dpm_xl.utils.filters import load_glossary_sort_orders
+
+    sort_orders, floor = load_glossary_sort_orders(session)
+    return _pick_in_window(rows, sort_orders, window, floor)
 
 
 def _load_dimension_codes(
@@ -363,10 +387,8 @@ def _load_dimension_codes(
         .filter(Category.code == "_PR")
     )
     rows = chunked_in(base, ItemCategory.item_id, property_ids)
-    picked = _pick_in_window(
-        [(r[0], r[1], r[2], r[3]) for r in rows],
-        load_release_sort_orders(session),
-        window,
+    picked = _pick_glossary_rows(
+        session, [(r[0], r[1], r[2], r[3]) for r in rows], window
     )
     return {item_id: code for item_id, code in picked.items() if code}
 
@@ -475,9 +497,9 @@ def _load_filed_codes(
         for r in chunked_in(base, ItemCategory.item_id, item_ids)
         if r[1] in filing_category_ids
     ]
-    picked = _pick_in_window(
+    picked = _pick_glossary_rows(
+        session,
         [((r[0], r[1]), r[2], r[3], (r[4], r[5] or "")) for r in rows],
-        load_release_sort_orders(session),
         window,
     )
     filed: dict[int, dict[int, tuple[str, str]]] = {}
@@ -511,10 +533,8 @@ def _load_property_categories(
         Category.category_id == PropertyCategory.category_id,
     )
     rows = chunked_in(base, PropertyCategory.property_id, property_ids)
-    return _pick_in_window(
-        [(r[0], r[1], r[2], (r[3], r[4] or "")) for r in rows],
-        load_release_sort_orders(session),
-        window,
+    return _pick_glossary_rows(
+        session, [(r[0], r[1], r[2], (r[3], r[4] or "")) for r in rows], window
     )
 
 

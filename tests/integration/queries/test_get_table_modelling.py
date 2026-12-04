@@ -301,6 +301,17 @@ def test_item_membership_evaluated_at_requested_release(memory_session):
             signature="prop:main",
         )
     )
+    # The glossary itself starts at release 1; a release older than it
+    # would read release 2 instead (#495).
+    session.add(Item(item_id=201, name="Other"))
+    session.add(
+        ItemCategory(
+            item_id=201,
+            start_release_id=1,
+            end_release_id=None,
+            signature="other",
+        )
+    )
     session.commit()
 
     service = HierarchyService(session)
@@ -312,3 +323,57 @@ def test_item_membership_evaluated_at_requested_release(memory_session):
     assert at_release_2[50] == [
         {"main_property_code": "prop:main", "main_property_name": "Main Prop"}
     ]
+
+
+def test_a_table_older_than_the_glossary_reads_its_first_release(
+    memory_session,
+):
+    """DPM 4.4 has tables back to 2.0 but no glossary before 3.4 (#495).
+
+    A table version from before the glossary keeps its property and
+    context, as of the glossary's first release.
+    """
+    session = memory_session
+    _seed_minimal_table(session)
+    # Release 0 predates the glossary, which starts at release 1.
+    session.add(Release(release_id=0, code="0.9", date=date(2023, 1, 1)))
+    session.query(TableVersion).update({"start_release_id": 0})
+    session.query(ModuleVersion).update({"start_release_id": 0})
+    session.add_all(
+        [
+            Item(item_id=200, name="Main Prop"),
+            Property(property_id=200),
+            Item(item_id=201, name="Ctx Prop"),
+            Item(item_id=202, name="Ctx Item"),
+            ContextComposition(context_id=300, property_id=201, item_id=202),
+        ]
+    )
+    session.add_all(
+        ItemCategory(
+            item_id=item_id,
+            start_release_id=1,
+            end_release_id=None,
+            signature=signature,
+        )
+        for item_id, signature in [
+            (200, "prop:main"),
+            (201, "prop:ctx"),
+            (202, "item:ctx"),
+        ]
+    )
+    session.commit()
+
+    service = HierarchyService(session)
+
+    expected = [
+        {"main_property_code": "prop:main", "main_property_name": "Main Prop"},
+        {
+            "context_property_code": "prop:ctx",
+            "context_property_name": "Ctx Prop",
+            "context_item_code": "item:ctx",
+            "context_item_name": "Ctx Item",
+        },
+    ]
+    assert service.get_table_modelling("T1", release_id=0)[50] == expected
+    # No release: read at the table version's own start, release 0.
+    assert service.get_table_modelling("T1")[50] == expected

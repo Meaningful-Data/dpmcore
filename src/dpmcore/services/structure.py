@@ -1113,6 +1113,7 @@ class StructureService:
             end_col=ItemCategory.end_release_id,
             release_id=release_id,
             active_only_fallback=True,
+            glossary=True,
         )
         return {
             (ic.item_id, ic.category_id): ic
@@ -2663,6 +2664,7 @@ class StructureService:
                 start_col=ItemCategory.start_release_id,
                 end_col=ItemCategory.end_release_id,
                 release_id=target_release.release_id,
+                glossary=True,
             )
 
         total = q.with_entities(func.count()).scalar() or 0
@@ -2778,6 +2780,7 @@ class StructureService:
             end_col=PropertyCategory.end_release_id,
             release_id=release_id,
             active_only_fallback=True,
+            glossary=True,
         )
         # Deterministic pick when a property links to multiple
         # enumerated categories: lowest category_id wins.
@@ -2809,6 +2812,7 @@ class StructureService:
             end_col=ItemCategory.end_release_id,
             release_id=release_id,
             active_only_fallback=True,
+            glossary=True,
         )
         items_by_category: Dict[int, List[Tuple[ItemCategory, Item]]] = (
             defaultdict(list)
