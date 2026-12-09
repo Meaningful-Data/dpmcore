@@ -1617,39 +1617,51 @@ def test_collect_axis_dimensions_skip_abstract_in_writer():
 
 
 def test_writer_with_subcategory_on_column_and_row():
-    """Column / row with subcategory triggers subcategory display addition."""
+    """Subcategory suffix goes on the main property, not on context."""
     layout = TableLayout(table_vid=1, table_code="SC", table_name="SC")
-    cats = [_dm(property_id=1, dimension_label="X", dimension_code="DC")]
+    main = _dm(
+        property_id=9,
+        dimension_label="Main Property",
+        dimension_code="ATY",
+        domain_code="",
+        member_label="Main",
+        member_code="qM",
+    )
+    ctx = _dm(property_id=1, dimension_label="X", dimension_code="DC")
     layout.columns = [
         _lh(
             header_id=1,
             code="010",
             label="C",
-            categorisations=cats,
+            categorisations=[ctx, main],
             subcategory_code="SC1",
             subcategory_cat_code="CAT",
         ),
     ]
+    layout.columns[0].property_id = 9
     layout.rows = [
         _lh(
             header_id=2,
             direction="y",
             code="010",
             label="R",
-            categorisations=cats,
+            categorisations=[ctx, main],
             subcategory_code="SC1",
             subcategory_cat_code="CAT",
         ),
     ]
+    layout.rows[0].property_id = 9
     writer = ExcelLayoutWriter([layout])
     wb = writer.write()
     ws = wb["SC"]
-    found = False
-    for row in ws.iter_rows(values_only=True):
-        for v in row:
-            if isinstance(v, str) and "[CAT:SC1]" in v:
-                found = True
-    assert found
+    suffixed = [
+        v
+        for row in ws.iter_rows(values_only=True)
+        for v in row
+        if isinstance(v, str) and "[CAT:SC1]" in v
+    ]
+    # Once for the column, once for the row: the main property only.
+    assert suffixed == ["(qM) Main[CAT:SC1]"] * 2
 
 
 def test_apply_row_groups_no_excel_row_skip():

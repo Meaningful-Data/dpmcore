@@ -939,12 +939,7 @@ class ExcelLayoutWriter:
                         ch.categorisations, dim_label
                     )
                     if member:
-                        display = _member_display_label(member)
-                        if ch.subcategory_code and ch.subcategory_cat_code:
-                            display += (
-                                f"[{ch.subcategory_cat_code}:"
-                                f"{ch.subcategory_code}]"
-                            )
+                        display = _annotation_display(member, ch)
                     elif ch.is_key:
                         key_dm = _find_member_by_label(
                             ch.key_categorisations, dim_label
@@ -1006,12 +1001,7 @@ class ExcelLayoutWriter:
                             row_dp_cats[rh.header_id], dim_label
                         )
                     if member:
-                        display = _member_display_label(member)
-                        if rh.subcategory_code and rh.subcategory_cat_code:
-                            display += (
-                                f"[{rh.subcategory_cat_code}:"
-                                f"{rh.subcategory_code}]"
-                            )
+                        display = _annotation_display(member, rh)
                         mc = ws.cell(
                             row=excel_row, column=ann_col, value=display
                         )
@@ -1481,6 +1471,23 @@ def _member_display_label(dm: DimensionMember) -> str:
     if dm.domain_code and dm.member_code:
         return f"({dm.domain_code}:{dm.member_code}) {dm.member_label}"
     return dm.member_label
+
+
+def _annotation_display(dm: DimensionMember, header: LayoutHeader) -> str:
+    """Format an axis annotation member of *header*.
+
+    The header's subcategory restricts the values of its own property
+    (the main property), so only that member gets the
+    ``[cat:subcat]`` suffix; context items are shown plain.
+    """
+    display = _member_display_label(dm)
+    if (
+        header.subcategory_code
+        and header.subcategory_cat_code
+        and dm.property_id == header.property_id
+    ):
+        display += f"[{header.subcategory_cat_code}:{header.subcategory_code}]"
+    return display
 
 
 def _key_member_display(dm: DimensionMember, ch: LayoutHeader) -> str:
