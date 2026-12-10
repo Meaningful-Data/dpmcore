@@ -7,6 +7,7 @@ comments, and outline groups.
 
 from __future__ import annotations
 
+from copy import copy
 from typing import Any, NamedTuple, Optional
 
 from openpyxl import Workbook
@@ -333,11 +334,16 @@ class ExcelLayoutWriter:
         # --- Build column position map ---
         # VBA logic: if the previous header was abstract, the current one
         # shares its position (abstract occupies same column as first child).
-        # Otherwise, increment.
+        # Otherwise, increment. An abstract header placed after its
+        # children (parent_first=False) shares the column of the one
+        # before it, its last descendant, instead of the next one's.
         col_positions: dict[int, int] = {}
         pos = 0
         prev_abstract = False
         for ch in layout.columns:
+            if ch.is_abstract and not ch.parent_first and pos > 0:
+                col_positions[ch.header_id] = pos  # share with last child
+                continue
             if prev_abstract:
                 col_positions[ch.header_id] = pos  # share with abstract
             else:
@@ -1604,11 +1610,25 @@ def _merge_column_headers(  # noqa: C901
                     desc_positions.append(p)
 
         if desc_positions:
-            min_pos = col_offset  # parent's own column
-            max_pos = max(desc_positions)
+            # The parent's own column is left of its descendants, or
+            # right of them when it is placed after them
+            # (parent_first=False); an abstract parent has none.
+            own = [] if ch.is_abstract else [col_offset]
+            min_pos = min(desc_positions + own)
+            max_pos = max(desc_positions + own)
             start_col = data_start_col - 1 + min_pos
             end_col = data_start_col - 1 + max_pos
             label_row = col_header_start_row + ch.depth
+
+            if start_col != data_start_col - 1 + col_offset:
+                # Only the top-left cell of a merge keeps its content.
+                _move_cell(
+                    ws.cell(
+                        row=label_row,
+                        column=data_start_col - 1 + col_offset,
+                    ),
+                    ws.cell(row=label_row, column=start_col),
+                )
 
             if end_col > start_col:
                 ws.merge_cells(
@@ -1617,6 +1637,18 @@ def _merge_column_headers(  # noqa: C901
                     end_row=label_row,
                     end_column=end_col,
                 )
+
+
+def _move_cell(source: Any, target: Any) -> None:
+    """Move a header label cell's value, style and comment."""
+    target.value = source.value
+    target.font = copy(source.font)
+    target.fill = copy(source.fill)
+    target.border = copy(source.border)
+    target.alignment = copy(source.alignment)
+    target.comment = source.comment
+    source.value = None
+    source.comment = None
 
 
 def _is_descendant(
