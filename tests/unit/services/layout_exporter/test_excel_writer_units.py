@@ -11,6 +11,7 @@ from openpyxl import Workbook
 from dpmcore.services.layout_exporter import excel_writer as ew
 from dpmcore.services.layout_exporter.excel_writer import (
     ExcelLayoutWriter,
+    _annotation_display,
     _dim_display_label,
     _find_member_by_label,
     _format_categorisations,
@@ -48,6 +49,7 @@ def _h(
     key_dt="",
     key_pname="",
     key_cats=None,
+    prop=None,
 ):
     return LayoutHeader(
         header_id=hid,
@@ -61,6 +63,7 @@ def _h(
         parent_header_id=parent,
         parent_first=parent_first,
         depth=depth,
+        property_id=prop,
         categorisations=cats or [],
         subcategory_code=sub_code,
         subcategory_cat_code=sub_cat,
@@ -404,8 +407,45 @@ def test_open_row_non_key_with_e_type_and_domain():
     assert has_domain
 
 
-def test_column_annotation_subcategory_display():
-    """Column annotation: subcategory_code + subcategory_cat_code branch."""
+def _sheet_strings(ws):
+    return {
+        c.value
+        for row in ws.iter_rows()
+        for c in row
+        if isinstance(c.value, str)
+    }
+
+
+def _main_dm(prop_id=1):
+    return _dm(
+        prop_id=prop_id,
+        label="Main Property",
+        code="ATY",
+        domain="",
+        member="Main",
+        mc="qM",
+    )
+
+
+def test_annotation_display_main_property_gets_subcategory():
+    h = _h(1, prop=1, sub_code="SC", sub_cat="CAT")
+    assert _annotation_display(_main_dm(), h) == "(qM) Main[CAT:SC]"
+
+
+def test_annotation_display_context_item_has_no_subcategory():
+    h = _h(1, prop=1, sub_code="SC", sub_cat="CAT")
+    ctx = _dm(prop_id=5, label="L", code="DC", domain="DOM", mc="m")
+    assert _annotation_display(ctx, h) == "(DOM:m) M"
+
+
+def test_annotation_display_without_subcategory():
+    h = _h(1, prop=1)
+    assert _annotation_display(_main_dm(), h) == "(qM) Main"
+
+
+def test_column_annotation_subcategory_only_on_main_property():
+    """Issue #520: the suffix belongs to the main property only."""
+    ctx = _dm(prop_id=5, label="L", code="DC", domain="DOM", mc="m")
     layout = _empty_layout(
         rows=[_h(2, direction="y", code="R")],
         columns=[
@@ -413,51 +453,62 @@ def test_column_annotation_subcategory_display():
                 1,
                 direction="x",
                 code="C",
+                prop=1,
                 sub_code="SC",
                 sub_cat="CAT",
-                cats=[
-                    _dm(prop_id=5, label="L", code="DC", domain="DOM", mc="m")
-                ],
+                cats=[ctx, _main_dm()],
             )
         ],
     )
-    w = ExcelLayoutWriter([layout], ExportConfig())
-    wb = w.write()
-    ws = wb["T"]
-    has_sub = any(
-        isinstance(c.value, str) and "[CAT:SC]" in c.value
-        for row in ws.iter_rows()
-        for c in row
+    wb = ExcelLayoutWriter([layout], ExportConfig()).write()
+    values = _sheet_strings(wb["T"])
+    assert "(qM) Main[CAT:SC]" in values
+    assert "(DOM:m) M" in values
+    assert not any(v.startswith("(DOM:m)") and "[CAT:SC]" in v for v in values)
+
+
+def test_row_annotation_subcategory_only_on_main_property():
+    """Issue #520: context items and cell-level members get no suffix."""
+    ctx = _dm(prop_id=5, label="L", code="DC", domain="DOM", mc="m")
+    cell_dm = _dm(
+        prop_id=7,
+        label="Cellular",
+        code="CE",
+        domain="CD",
+        member="Cm",
+        mc="c",
     )
-    assert has_sub
-
-
-def test_row_annotation_subcategory_display():
-    """Row annotation: subcategory_code + subcategory_cat_code branch."""
     layout = _empty_layout(
         rows=[
             _h(
                 2,
                 direction="y",
                 code="R",
+                prop=1,
                 sub_code="SC",
                 sub_cat="CAT",
-                cats=[
-                    _dm(prop_id=5, label="L", code="DC", domain="DOM", mc="m")
-                ],
+                cats=[ctx, _main_dm()],
             )
         ],
         columns=[_h(1, direction="x", code="C")],
+        cells={
+            (2, 1, None): CellData(
+                row_header_id=2,
+                col_header_id=1,
+                sheet_header_id=None,
+                variable_vid=10,
+                dp_categorisations=[cell_dm],
+            )
+        },
     )
-    w = ExcelLayoutWriter([layout], ExportConfig())
-    wb = w.write()
-    ws = wb["T"]
-    has_sub = any(
-        isinstance(c.value, str) and "[CAT:SC]" in c.value
-        for row in ws.iter_rows()
-        for c in row
+    wb = ExcelLayoutWriter([layout], ExportConfig()).write()
+    values = _sheet_strings(wb["T"])
+    assert "(qM) Main[CAT:SC]" in values
+    assert "(DOM:m) M" in values
+    assert "(CD:c) Cm" in values
+    assert not any(
+        "[CAT:SC]" in v for v in values if v.startswith(("(DOM:m)", "(CD:c)"))
     )
-    assert has_sub
 
 
 def test_collect_axis_dimensions_with_supplemental_and_key():
