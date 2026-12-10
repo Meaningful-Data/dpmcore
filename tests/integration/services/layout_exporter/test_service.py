@@ -1229,3 +1229,21 @@ def test_export_marks_cells_without_a_variable(memory_session, tmp_path):
         "Cells without a variable"
     )
     assert wb["Index"].cell(row=4, column=4).value == 1
+
+
+def test_multi_item_sheet_renders_every_context_item(
+    fixture_session, tmp_path
+):
+    """Regression for DRR-2126: C_34.02.a (0002) lost its 2nd item."""
+    svc = LayoutExporterService(fixture_session)
+    out = svc.export_tables(
+        ["C_34.02.a"], output_path=str(tmp_path / "c3402a.xlsx")
+    )
+    ws = load_workbook(out)["C_34.02.a (0002)"]
+
+    assert ws["D2"].value == "(qx2010:qTE) Central Counterparty"
+    assert ws["D3"].value == (
+        "(qx2018:qOR) Non-Qualified Central Clearing Counterparty"
+    )
+    assert ws["B4"].value.startswith("Sheet: All CCR exposures excluding")
+    assert ws["D6"].value == "Columns"
