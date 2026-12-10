@@ -130,9 +130,8 @@ def test_member_display_label_partial_falls_back_to_label():
 def test_key_member_display_with_subcategory():
     ch = _h(1, sub_code="SC", sub_cat="CAT", sub_desc="Desc")
     dm = _dm(domain="DOM")
-    out = _key_member_display(dm, ch)
-    assert "<Key value>" in out
-    assert "Desc" in out
+    # Regression for DRR-2111: the description is not shown.
+    assert _key_member_display(dm, ch) == "(DOM:SC(CAT)) <Key value>[CAT:SC]"
 
 
 def test_key_member_display_without_subcategory():
