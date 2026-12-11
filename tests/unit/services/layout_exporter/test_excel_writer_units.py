@@ -1942,3 +1942,86 @@ def test_single_item_sheet_keeps_its_layout():
     assert ws["B3"].value == "Sheet: Sheet A"
     assert ws["D4"].value is None
     assert ws["D5"].value == "Columns"
+
+
+def _parent_last_layout():
+    """Column parents placed after their children, as in F_36.12.
+
+    Tradable (data column, parent last)
+        of which CB
+        Split (abstract, parent last)
+            Covered, Securitisations
+    Non tradable (data column, parent last)
+        Loans
+    """
+    cols = [
+        _h(21, "of which CB", "0021", parent=20, depth=1),
+        _h(55, "Covered", "0055", parent=54, depth=2),
+        _h(56, "Securitisations", "0056", parent=54, depth=2),
+        _h(
+            54,
+            "Split",
+            "0054",
+            is_abstract=True,
+            parent=20,
+            parent_first=False,
+            depth=1,
+        ),
+        _h(20, "Tradable", "0020", parent_first=False),
+        _h(61, "Loans", "0061", parent=60, depth=1),
+        _h(60, "Non tradable", "0060", parent_first=False),
+    ]
+    return _empty_layout(
+        rows=[_h(1, direction="y", code="0010", label="Row")],
+        columns=cols,
+        max_col_depth=2,
+    )
+
+
+def test_parent_after_children_spans_its_descendants():
+    """Regression for DRR-2118: parents placed last did not span."""
+    wb = ExcelLayoutWriter([_parent_last_layout()], ExportConfig()).write()
+    ws = wb["T"]
+    merged = {str(r) for r in ws.merged_cells.ranges}
+
+    # A data-column parent spans its descendants and its own column.
+    assert "D5:G5" in merged
+    assert ws["D5"].value == "Tradable"
+    assert "H5:I5" in merged
+    assert ws["H5"].value == "Non tradable"
+    # An abstract parent has no column of its own: it spans its
+    # descendants only, and the next header keeps its column.
+    assert "E6:F6" in merged
+    assert ws["E6"].value == "Split"
+    assert ws["G6"].value is None
+    # Leaves and codes stay in their columns.
+    assert [ws.cell(row=6, column=4).value, ws["E7"].value] == [
+        "of which CB",
+        "Covered",
+    ]
+    assert [ws.cell(row=8, column=c).value for c in range(4, 10)] == [
+        "0021",
+        "0055",
+        "0056",
+        "0020",
+        "0061",
+        "0060",
+    ]
+
+
+def test_parent_before_children_keeps_its_layout():
+    cols = [
+        _h(10, "Parent", "0010"),
+        _h(11, "Child A", "0011", parent=10, depth=1),
+        _h(12, "Child B", "0012", parent=10, depth=1),
+    ]
+    layout = _empty_layout(
+        rows=[_h(1, direction="y", code="0010", label="Row")],
+        columns=cols,
+        max_col_depth=1,
+    )
+    ws = ExcelLayoutWriter([layout], ExportConfig()).write()["T"]
+
+    assert "D5:F5" in {str(r) for r in ws.merged_cells.ranges}
+    assert ws["D5"].value == "Parent"
+    assert [ws["E6"].value, ws["F6"].value] == ["Child A", "Child B"]
