@@ -61,7 +61,10 @@ def set_operand_label(
 
 def generate_operand_expression(operand: VarID) -> str:
     operand_expression = "{ "
-    operand_expression += f"t{operand.table}"
+    if operand.operation is not None:
+        operand_expression += f"o{operand.operation}"
+    else:
+        operand_expression += f"t{operand.table}"
     if operand.rows:
         operand_expression += f", {','.join(['r' + x for x in operand.rows])}"
     if operand.cols:

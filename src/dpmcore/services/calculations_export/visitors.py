@@ -331,6 +331,9 @@ class DAGAnalyzer(ASTTemplate):
 
     def visit_VarID(self, node: VarID) -> None:
         """Record the referenced cells, completed by their context."""
+        if node.operation is not None:
+            self.inputs.append(node.operation)
+            return
         self.inputs.extend(self._cells(node, self.partial_selection))
 
     def _cells(self, node: Any, context: Optional[VarID] = None) -> List[str]:

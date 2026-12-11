@@ -88,6 +88,7 @@ from dpmcore.dpm_xl.utils.operator_mapping import (
 )
 from dpmcore.dpm_xl.utils.tokens import (
     ANNUALISE,
+    COLUMN_CODE,
     DATE,
     DPM,
     FACT,
@@ -96,9 +97,12 @@ from dpmcore.dpm_xl.utils.tokens import (
     IF,
     ISNULL,
     RENAME,
+    ROW_CODE,
+    SHEET_CODE,
     STANDARD,
     SUB,
     SUBSTR,
+    TABLE_CODE,
     TIME_SHIFT,
     WHERE,
 )
@@ -435,6 +439,93 @@ class InputAnalyzer(ASTTemplate, ABC):
     def visit_VarID(  # type: ignore[override]
         self, node: VarID
     ) -> Operand:
+
+        if node.operation is not None:
+            if node.operation not in self.calculations_outputs:
+                raise errors.SemanticError(
+                    "1-9", operation_code=node.operation
+                )
+            result = self.calculations_outputs[node.operation]
+            reference = f"o{node.operation}"
+            axes = (
+                ("r", ROW_CODE, node.rows),
+                ("c", COLUMN_CODE, node.cols),
+                ("s", SHEET_CODE, node.sheets),
+            )
+            standard = (
+                result.get_standard_components()
+                if isinstance(result, RecordSet)
+                else {}
+            )
+            for component, _, codes in axes:
+                if codes is not None and component not in standard:
+                    raise errors.SemanticError(
+                        "6-5",
+                        operation_code=node.operation,
+                        component=component,
+                    )
+            result = cast(RecordSet, result)
+            result_records = result.records
+            dropped: list[str] = []
+            if result_records is None:
+                # No Records to check: only a single plain code fixes its axis.
+                for component, _, codes in axes:
+                    if (
+                        codes is not None
+                        and len(codes) == 1
+                        and codes[0] != "*"
+                        and "-" not in codes[0]
+                    ):
+                        dropped.append(component)
+            else:
+                frame = result_records.rename(
+                    columns={name: column for name, column, _ in axes}
+                )
+                for _, column, _ in axes:
+                    if column not in frame.columns:
+                        frame[column] = None
+                frame[TABLE_CODE] = reference
+                frame = filter_all_data(
+                    frame,
+                    reference,
+                    node.rows or [],
+                    node.cols or [],
+                    node.sheets or [],
+                )
+                if frame.empty:
+                    raise errors.SemanticError(
+                        "1-2",
+                        cell_expression=", ".join(
+                            [reference]
+                            + [
+                                f"{component}{code}"
+                                for component, _, codes in axes
+                                for code in codes or []
+                            ]
+                        ),
+                    )
+                for component, column, codes in axes:
+                    if codes is not None and frame[column].nunique() <= 1:
+                        dropped.append(component)
+                result_records = frame.rename(
+                    columns={column: name for name, column, _ in axes}
+                )[[c for c in result_records.columns if c not in dropped]]
+            # New Structure, so the operation's result keeps its components.
+            structure = Structure(
+                [
+                    component
+                    for name, component in result.structure.components.items()
+                    if name not in dropped
+                ]
+            )
+            label = cast(str, node.label)
+            selection = RecordSet(structure, name=label, origin=label)
+            # As for tables, Records need a Standard Key Component left.
+            if structure.get_standard_components():
+                selection.records = result_records
+            selection.interval = result.interval
+            selection.where_constraints = dict(result.where_constraints)
+            return selection
 
         # node.type is ScalarType | None on AST base but ``visit_VarID`` is only
         # reached after operand checks populate it; same for label/table.
