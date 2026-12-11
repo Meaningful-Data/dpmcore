@@ -7,6 +7,7 @@ comments, and outline groups.
 
 from __future__ import annotations
 
+from copy import copy
 from typing import Any, NamedTuple, Optional
 
 from openpyxl import Workbook
@@ -305,9 +306,15 @@ class ExcelLayoutWriter:
         # The table's own modelling is an annotation like those around
         # the grid, so it goes with them.
         table_dims = _table_level_dimensions(layout) if cfg.annotate else []
+        # One annotation label row per item of the first Z header's
+        # modelling (context items and property); at least one row.
+        sheet_label_dims = (
+            active_sheets[0].categorisations if active_sheets else []
+        )
         table_block_row, sheet_label_row, col_header_start_row = _top_rows(
             len(table_dims),
             len(active_sheets),
+            max(len(sheet_label_dims), 1),
         )
         col_label_rows = layout.max_col_depth + 1
         col_code_row = (
@@ -333,11 +340,16 @@ class ExcelLayoutWriter:
         # --- Build column position map ---
         # VBA logic: if the previous header was abstract, the current one
         # shares its position (abstract occupies same column as first child).
-        # Otherwise, increment.
+        # Otherwise, increment. An abstract header placed after its
+        # children (parent_first=False) shares the column of the one
+        # before it, its last descendant, instead of the next one's.
         col_positions: dict[int, int] = {}
         pos = 0
         prev_abstract = False
         for ch in layout.columns:
+            if ch.is_abstract and not ch.parent_first and pos > 0:
+                col_positions[ch.header_id] = pos  # share with last child
+                continue
             if prev_abstract:
                 col_positions[ch.header_id] = pos  # share with abstract
             else:
@@ -367,29 +379,30 @@ class ExcelLayoutWriter:
 
         # --- Sheet header (Z-axis) ---
         # For tables with sheets:
-        #   First row: annotation label (dimension name in data columns)
+        #   First rows: annotation labels, one per item of the first
+        #           Z header's modelling (at least one row)
         #   Next rows: "Sheet: {label}" (one worksheet per sheet) or
         #           "Sheet per {label}" (Z header as fixed context),
         #           plus the annotation value in the data columns
         #   Following row: empty gap
         if active_sheets:
-            # Annotation label in data_start_col
-            # Use "(member_code:domain_code) label" format for ATY dim
-            for dm in active_sheets[0].categorisations:
+            # Annotation labels in data_start_col, in the
+            # "(member_code:domain_code) label" format
+            for offset, dm in enumerate(sheet_label_dims):
                 label_text = (
                     f"({dm.member_code}:{dm.domain_code}) {dm.member_label}"
                 )
                 ann_label_cell = ws.cell(
-                    row=sheet_label_row,
+                    row=sheet_label_row + offset,
                     column=data_start_col,
                     value=label_text,
                 )
                 ann_label_cell.font = Font(bold=True, size=9)
                 ann_label_cell.alignment = Alignment(horizontal="left")
-                break  # only write for first (ATY) categorisation
 
+            first_sheet_row = sheet_label_row + max(len(sheet_label_dims), 1)
             for sheet_idx, sh in enumerate(active_sheets):
-                sheet_row = sheet_label_row + 1 + sheet_idx
+                sheet_row = first_sheet_row + sheet_idx
 
                 # Sheet header label + annotation value
                 prefix = "Sheet: " if per_sheet else "Sheet per "
@@ -1062,13 +1075,19 @@ class ExcelLayoutWriter:
             cell.alignment = Alignment(horizontal="left")
 
 
-def _top_rows(table_dim_count: int, sheet_count: int) -> tuple[int, int, int]:
+def _top_rows(
+    table_dim_count: int,
+    sheet_count: int,
+    sheet_label_rows: int = 1,
+) -> tuple[int, int, int]:
     """Rows of the blocks between the title and the column headers.
 
-    Returns ``(table-level block row, Z-axis label row, "Columns"
-    row)``. Each block is followed by a gap row, and the table-level
-    one is kept a row away from the title as well; a table with
-    neither keeps the two empty rows it always had under its title.
+    Returns ``(table-level block row, first Z-axis label row,
+    "Columns" row)``. The Z-axis block has ``sheet_label_rows``
+    annotation label rows, then one row per Z header. Each block is
+    followed by a gap row, and the table-level one is kept a row away
+    from the title as well; a table with neither keeps the two empty
+    rows it always had under its title.
     """
     table_block_row = 3
     next_row = 2
@@ -1076,8 +1095,8 @@ def _top_rows(table_dim_count: int, sheet_count: int) -> tuple[int, int, int]:
         next_row = table_block_row + table_dim_count + 1
     sheet_label_row = next_row
     if sheet_count:
-        # Annotation label, one row per Z header, gap.
-        next_row += sheet_count + 2
+        # Annotation labels, one row per Z header, gap.
+        next_row += sheet_label_rows + sheet_count + 1
     if not table_dim_count and not sheet_count:
         next_row += 2
     return table_block_row, sheet_label_row, next_row
@@ -1497,8 +1516,7 @@ def _key_member_display(dm: DimensionMember, ch: LayoutHeader) -> str:
             f"({dm.domain_code}:"
             f"{ch.subcategory_code}({ch.subcategory_cat_code})) "
             f"<Key value>[{ch.subcategory_cat_code}:"
-            f"{ch.subcategory_code}] "
-            f"{ch.subcategory_description}"
+            f"{ch.subcategory_code}]"
         )
     return f"({dm.domain_code}:) <Key value>"
 
@@ -1604,11 +1622,25 @@ def _merge_column_headers(  # noqa: C901
                     desc_positions.append(p)
 
         if desc_positions:
-            min_pos = col_offset  # parent's own column
-            max_pos = max(desc_positions)
+            # The parent's own column is left of its descendants, or
+            # right of them when it is placed after them
+            # (parent_first=False); an abstract parent has none.
+            own = [] if ch.is_abstract else [col_offset]
+            min_pos = min(desc_positions + own)
+            max_pos = max(desc_positions + own)
             start_col = data_start_col - 1 + min_pos
             end_col = data_start_col - 1 + max_pos
             label_row = col_header_start_row + ch.depth
+
+            if start_col != data_start_col - 1 + col_offset:
+                # Only the top-left cell of a merge keeps its content.
+                _move_cell(
+                    ws.cell(
+                        row=label_row,
+                        column=data_start_col - 1 + col_offset,
+                    ),
+                    ws.cell(row=label_row, column=start_col),
+                )
 
             if end_col > start_col:
                 ws.merge_cells(
@@ -1617,6 +1649,18 @@ def _merge_column_headers(  # noqa: C901
                     end_row=label_row,
                     end_column=end_col,
                 )
+
+
+def _move_cell(source: Any, target: Any) -> None:
+    """Move a header label cell's value, style and comment."""
+    target.value = source.value
+    target.font = copy(source.font)
+    target.fill = copy(source.fill)
+    target.border = copy(source.border)
+    target.alignment = copy(source.alignment)
+    target.comment = source.comment
+    source.value = None
+    source.comment = None
 
 
 def _is_descendant(

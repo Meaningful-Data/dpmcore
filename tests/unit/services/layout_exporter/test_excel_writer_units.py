@@ -130,9 +130,8 @@ def test_member_display_label_partial_falls_back_to_label():
 def test_key_member_display_with_subcategory():
     ch = _h(1, sub_code="SC", sub_cat="CAT", sub_desc="Desc")
     dm = _dm(domain="DOM")
-    out = _key_member_display(dm, ch)
-    assert "<Key value>" in out
-    assert "Desc" in out
+    # Regression for DRR-2111: the description is not shown.
+    assert _key_member_display(dm, ch) == "(DOM:SC(CAT)) <Key value>[CAT:SC]"
 
 
 def test_key_member_display_without_subcategory():
@@ -1881,3 +1880,148 @@ def test_table_level_block_comment_disabled():
 
     assert ws["B3"].value == "Whole table"
     assert ws["B3"].comment is None
+
+
+def test_top_rows_gives_each_sheet_label_its_own_row():
+    # Two label rows push the sheet row, the gap and "Columns" down.
+    assert ew._top_rows(0, 1, 2) == (3, 2, 6)
+    assert ew._top_rows(3, 1, 2) == (3, 7, 11)
+    # One label row, the default, keeps today's geometry.
+    assert ew._top_rows(0, 1, 1) == ew._top_rows(0, 1)
+
+
+def _one_sheet_layout(cats):
+    """A sheet-scoped table with one Z sheet modelled by *cats*."""
+    return TableLayout(
+        table_vid=1,
+        table_code="T",
+        table_name="T",
+        rows=[_h(1, direction="y", code="0010", label="Row")],
+        columns=[_h(10, direction="x", code="0010", label="Col")],
+        sheets=[
+            _h(20, direction="z", code="0002", label="Sheet A", cats=cats),
+        ],
+        cells={
+            (1, 10, 20): CellData(
+                row_header_id=1,
+                col_header_id=10,
+                sheet_header_id=20,
+                variable_vid=901,
+                variable_id=901,
+                data_type_code="m",
+            ),
+        },
+    )
+
+
+def test_every_context_item_of_a_sheet_is_rendered():
+    """Regression for DRR-2126: only the first item was written."""
+    cats = [
+        _dm(prop_id=1, code="qEDA", domain="qTE", member="CCP", mc="qx2010"),
+        _dm(prop_id=2, code="qEBF", domain="qOR", member="NQ", mc="qx2018"),
+    ]
+    wb = ExcelLayoutWriter([_one_sheet_layout(cats)], ExportConfig()).write()
+    ws = wb["T (0002)"]
+
+    # One row per item, then the sheet row, a gap and "Columns".
+    assert ws["D2"].value == "(qx2010:qTE) CCP"
+    assert ws["D3"].value == "(qx2018:qOR) NQ"
+    assert ws["B4"].value == "Sheet: Sheet A"
+    assert ws["D5"].value is None
+    assert ws["D6"].value == "Columns"
+    assert ws["D2"].font.b
+    assert ws["D3"].font.b
+
+
+def test_single_item_sheet_keeps_its_layout():
+    cats = [_dm(code="qEDA", domain="qTE", member="CCP", mc="qx2010")]
+    wb = ExcelLayoutWriter([_one_sheet_layout(cats)], ExportConfig()).write()
+    ws = wb["T (0002)"]
+
+    assert ws["D2"].value == "(qx2010:qTE) CCP"
+    assert ws["B3"].value == "Sheet: Sheet A"
+    assert ws["D4"].value is None
+    assert ws["D5"].value == "Columns"
+
+
+def _parent_last_layout():
+    """Column parents placed after their children, as in F_36.12.
+
+    Tradable (data column, parent last)
+        of which CB
+        Split (abstract, parent last)
+            Covered, Securitisations
+    Non tradable (data column, parent last)
+        Loans
+    """
+    cols = [
+        _h(21, "of which CB", "0021", parent=20, depth=1),
+        _h(55, "Covered", "0055", parent=54, depth=2),
+        _h(56, "Securitisations", "0056", parent=54, depth=2),
+        _h(
+            54,
+            "Split",
+            "0054",
+            is_abstract=True,
+            parent=20,
+            parent_first=False,
+            depth=1,
+        ),
+        _h(20, "Tradable", "0020", parent_first=False),
+        _h(61, "Loans", "0061", parent=60, depth=1),
+        _h(60, "Non tradable", "0060", parent_first=False),
+    ]
+    return _empty_layout(
+        rows=[_h(1, direction="y", code="0010", label="Row")],
+        columns=cols,
+        max_col_depth=2,
+    )
+
+
+def test_parent_after_children_spans_its_descendants():
+    """Regression for DRR-2118: parents placed last did not span."""
+    wb = ExcelLayoutWriter([_parent_last_layout()], ExportConfig()).write()
+    ws = wb["T"]
+    merged = {str(r) for r in ws.merged_cells.ranges}
+
+    # A data-column parent spans its descendants and its own column.
+    assert "D5:G5" in merged
+    assert ws["D5"].value == "Tradable"
+    assert "H5:I5" in merged
+    assert ws["H5"].value == "Non tradable"
+    # An abstract parent has no column of its own: it spans its
+    # descendants only, and the next header keeps its column.
+    assert "E6:F6" in merged
+    assert ws["E6"].value == "Split"
+    assert ws["G6"].value is None
+    # Leaves and codes stay in their columns.
+    assert [ws.cell(row=6, column=4).value, ws["E7"].value] == [
+        "of which CB",
+        "Covered",
+    ]
+    assert [ws.cell(row=8, column=c).value for c in range(4, 10)] == [
+        "0021",
+        "0055",
+        "0056",
+        "0020",
+        "0061",
+        "0060",
+    ]
+
+
+def test_parent_before_children_keeps_its_layout():
+    cols = [
+        _h(10, "Parent", "0010"),
+        _h(11, "Child A", "0011", parent=10, depth=1),
+        _h(12, "Child B", "0012", parent=10, depth=1),
+    ]
+    layout = _empty_layout(
+        rows=[_h(1, direction="y", code="0010", label="Row")],
+        columns=cols,
+        max_col_depth=1,
+    )
+    ws = ExcelLayoutWriter([layout], ExportConfig()).write()["T"]
+
+    assert "D5:F5" in {str(r) for r in ws.merged_cells.ranges}
+    assert ws["D5"].value == "Parent"
+    assert [ws["E6"].value, ws["F6"].value] == ["Child A", "Child B"]
