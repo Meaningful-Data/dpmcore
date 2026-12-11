@@ -306,9 +306,15 @@ class ExcelLayoutWriter:
         # The table's own modelling is an annotation like those around
         # the grid, so it goes with them.
         table_dims = _table_level_dimensions(layout) if cfg.annotate else []
+        # One annotation label row per item of the first Z header's
+        # modelling (context items and property); at least one row.
+        sheet_label_dims = (
+            active_sheets[0].categorisations if active_sheets else []
+        )
         table_block_row, sheet_label_row, col_header_start_row = _top_rows(
             len(table_dims),
             len(active_sheets),
+            max(len(sheet_label_dims), 1),
         )
         col_label_rows = layout.max_col_depth + 1
         col_code_row = (
@@ -373,29 +379,30 @@ class ExcelLayoutWriter:
 
         # --- Sheet header (Z-axis) ---
         # For tables with sheets:
-        #   First row: annotation label (dimension name in data columns)
+        #   First rows: annotation labels, one per item of the first
+        #           Z header's modelling (at least one row)
         #   Next rows: "Sheet: {label}" (one worksheet per sheet) or
         #           "Sheet per {label}" (Z header as fixed context),
         #           plus the annotation value in the data columns
         #   Following row: empty gap
         if active_sheets:
-            # Annotation label in data_start_col
-            # Use "(member_code:domain_code) label" format for ATY dim
-            for dm in active_sheets[0].categorisations:
+            # Annotation labels in data_start_col, in the
+            # "(member_code:domain_code) label" format
+            for offset, dm in enumerate(sheet_label_dims):
                 label_text = (
                     f"({dm.member_code}:{dm.domain_code}) {dm.member_label}"
                 )
                 ann_label_cell = ws.cell(
-                    row=sheet_label_row,
+                    row=sheet_label_row + offset,
                     column=data_start_col,
                     value=label_text,
                 )
                 ann_label_cell.font = Font(bold=True, size=9)
                 ann_label_cell.alignment = Alignment(horizontal="left")
-                break  # only write for first (ATY) categorisation
 
+            first_sheet_row = sheet_label_row + max(len(sheet_label_dims), 1)
             for sheet_idx, sh in enumerate(active_sheets):
-                sheet_row = sheet_label_row + 1 + sheet_idx
+                sheet_row = first_sheet_row + sheet_idx
 
                 # Sheet header label + annotation value
                 prefix = "Sheet: " if per_sheet else "Sheet per "
@@ -1068,13 +1075,19 @@ class ExcelLayoutWriter:
             cell.alignment = Alignment(horizontal="left")
 
 
-def _top_rows(table_dim_count: int, sheet_count: int) -> tuple[int, int, int]:
+def _top_rows(
+    table_dim_count: int,
+    sheet_count: int,
+    sheet_label_rows: int = 1,
+) -> tuple[int, int, int]:
     """Rows of the blocks between the title and the column headers.
 
-    Returns ``(table-level block row, Z-axis label row, "Columns"
-    row)``. Each block is followed by a gap row, and the table-level
-    one is kept a row away from the title as well; a table with
-    neither keeps the two empty rows it always had under its title.
+    Returns ``(table-level block row, first Z-axis label row,
+    "Columns" row)``. The Z-axis block has ``sheet_label_rows``
+    annotation label rows, then one row per Z header. Each block is
+    followed by a gap row, and the table-level one is kept a row away
+    from the title as well; a table with neither keeps the two empty
+    rows it always had under its title.
     """
     table_block_row = 3
     next_row = 2
@@ -1082,8 +1095,8 @@ def _top_rows(table_dim_count: int, sheet_count: int) -> tuple[int, int, int]:
         next_row = table_block_row + table_dim_count + 1
     sheet_label_row = next_row
     if sheet_count:
-        # Annotation label, one row per Z header, gap.
-        next_row += sheet_count + 2
+        # Annotation labels, one row per Z header, gap.
+        next_row += sheet_label_rows + sheet_count + 1
     if not table_dim_count and not sheet_count:
         next_row += 2
     return table_block_row, sheet_label_row, next_row
