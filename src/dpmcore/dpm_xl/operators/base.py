@@ -617,6 +617,7 @@ UnaryOperand = Union[Scalar, RecordSet, ConstantOperand]
 
 class Unary(Operator):
     op: ClassVar[str | None] = None
+    interval_allowed: ClassVar[bool] = True
     py_op: ClassVar[PyOp | None] = None
     type_to_check: ClassVar[type[ScalarType] | None] = None
     check_specific_type: ClassVar[bool] = False
@@ -712,6 +713,7 @@ class Unary(Operator):
                 operand.type,
                 op_type_to_check,
                 return_type=return_type,
+                interval_allowed=cls.interval_allowed,
                 error_info=error_info,
             )
             labeled_scalar = cls.create_labeled_scalar(
@@ -732,6 +734,7 @@ class Unary(Operator):
                         operand.records,
                         op_type_to_check,
                         return_type,
+                        interval_allowed=cls.interval_allowed,
                         error_info=error_info,
                     )
                 )
@@ -740,6 +743,7 @@ class Unary(Operator):
                     fact_component_type,
                     op_type_to_check,
                     return_type=return_type,
+                    interval_allowed=cls.interval_allowed,
                     error_info=error_info,
                 )
                 if operand.records is not None:
