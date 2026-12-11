@@ -770,7 +770,7 @@ ASTGeneratorService._effective_end_release_id` extends a module
         :meth:`~dpmcore.services.ast_generator.ASTGeneratorService.\
 _discover_module_validations`.
         """
-        rows = (
+        query = (
             session.query(
                 OperationScopeComposition.operation_scope_id,
                 OperationScopeComposition.module_vid,
@@ -782,11 +782,10 @@ _discover_module_validations`.
                 ModuleVersion.module_vid
                 == OperationScopeComposition.module_vid,
             )
-            .filter(
-                OperationScopeComposition.operation_scope_id.in_(scope_ids)
-            )
             .filter(OperationScopeComposition.module_vid != module_vid)
-            .all()
+        )
+        rows = chunked_in(
+            query, OperationScopeComposition.operation_scope_id, scope_ids
         )
         others_by_scope: Dict[int, List[bool]] = {}
         for scope_id, other_module_vid, from_date, to_date in rows:

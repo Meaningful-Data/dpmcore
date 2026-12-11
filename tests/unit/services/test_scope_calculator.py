@@ -666,6 +666,19 @@ class TestPhantomPairedScopeIds:
         result = Svc._phantom_paired_scope_ids(svc.session, {1}, 10, {20: 777})
         assert result == set()
 
+    def test_scope_ids_are_bound_in_batches(self, monkeypatch):
+        """The scope ids never go into a single ``IN`` (SQL Server's limit)."""
+        Svc, svc = self._make_svc()
+        self._wire(svc, [(1, 20, "2026-01-01", "2026-01-01")])
+        chunked_in = sys.modules[Svc.__module__].chunked_in
+        monkeypatch.setitem(chunked_in.__globals__, "IN_CHUNK_SIZE", 2)
+        result = Svc._phantom_paired_scope_ids(
+            svc.session, {1, 2, 3, 4, 5}, 10, {}
+        )
+        base = svc.session.query.return_value.join.return_value.filter
+        assert base.return_value.filter.call_count == 3
+        assert result == {1}
+
 
 class TestGhostFallbackMap:
     """Direct coverage of the #182 inversion and its per-release cache."""
