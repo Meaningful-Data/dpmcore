@@ -80,6 +80,8 @@ class ASTToJSONVisitor(NodeVisitor):
                                 result[context_attr] = context_json.get(
                                     "value", context_value
                                 )
+                            elif context_value.__class__.__name__ == "Scalar":
+                                result[context_attr] = context_value.item
                             else:
                                 result[context_attr] = self.visit(
                                     context_value
@@ -142,6 +144,8 @@ class ASTToJSONVisitor(NodeVisitor):
                             result[node_attr] = node_json.get(
                                 "value", node_value
                             )
+                        elif node_value.__class__.__name__ == "Scalar":
+                            result[node_attr] = node_value.item
                         else:
                             result[node_attr] = self.visit(node_value)
                     else:
@@ -667,9 +671,10 @@ class ASTToJSONVisitor(NodeVisitor):
 
         ``period_indicator`` is wrapped in a ``Constant`` node so it matches
         how every other scalar literal is serialized, and the reference-period
-        selector is emitted under ``reference_period``.
+        selector is emitted under ``reference_period``. ``previous`` is
+        emitted only when the expression has one.
         """
-        return {
+        result: NodeDict = {
             "class_name": "TimeShiftOp",
             "operand": self.visit(node.operand),
             "period_indicator": {
@@ -680,6 +685,9 @@ class ASTToJSONVisitor(NodeVisitor):
             "shift_number": self.visit(node.shift_number),
             "reference_period": node.component,
         }
+        if getattr(node, "previous", None) is not None:
+            result["previous"] = self.visit(node.previous)
+        return result
 
     def visit_DateConstructorOp(self, node: Any) -> NodeDict:
         """Visit DateConstructorOp nodes.
@@ -732,6 +740,17 @@ class ASTToJSONVisitor(NodeVisitor):
     def _serialize_rename_node(self, node: Any) -> NodeDict:
         """Serialize a RenameNode as a clause dictionary."""
         return {"from_component": node.old_name, "to_component": node.new_name}
+
+    def visit_VarRef(self, node: Any) -> NodeDict:
+        """Visit VarRef nodes, keeping the code of the variable."""
+        return {"class_name": "VarRef", "variable": node.variable}
+
+    def visit_OperationRef(self, node: Any) -> NodeDict:
+        """Visit OperationRef nodes, keeping the code of the operation."""
+        return {
+            "class_name": "OperationRef",
+            "operation_code": node.operation_code,
+        }
 
     def visit_PreconditionItem(self, node: Any) -> NodeDict:
         """Visit PreconditionItem nodes."""
