@@ -1516,8 +1516,7 @@ def _key_member_display(dm: DimensionMember, ch: LayoutHeader) -> str:
             f"({dm.domain_code}:"
             f"{ch.subcategory_code}({ch.subcategory_cat_code})) "
             f"<Key value>[{ch.subcategory_cat_code}:"
-            f"{ch.subcategory_code}] "
-            f"{ch.subcategory_description}"
+            f"{ch.subcategory_code}]"
         )
     return f"({dm.domain_code}:) <Key value>"
 

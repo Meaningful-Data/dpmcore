@@ -170,9 +170,7 @@ def test_key_member_display_with_subcategory():
         subcategory_description="Desc",
     )
     out = _key_member_display(dm, ch)
-    assert "SC1" in out
-    assert "CAT" in out
-    assert "<Key value>" in out
+    assert out == "(DOM:SC1(CAT)) <Key value>[CAT:SC1]"
 
 
 def test_key_member_display_without_subcategory():
