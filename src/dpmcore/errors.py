@@ -71,6 +71,10 @@ centralised_messages: Dict[str, str] = {
         "Cannot specify {argument} more than one"
         " time in the same cell reference."
     ),
+    "0-3": (
+        "Only rows, columns and sheets can be specified"
+        " on operation {operation_code}."
+    ),
     # Variable not found
     "1-1": "The following items were not found: {items}.",
     "1-2": ("Cell expression {cell_expression} was not found."),
@@ -373,6 +377,10 @@ centralised_messages: Dict[str, str] = {
         "Circular reference between operations"
         " {op1} and {op2}. Try removing or changing"
         " these references."
+    ),
+    "6-5": (
+        "The result of operation {operation_code} has no {component}"
+        " component to select from."
     ),
     # Other errors
     "7-1": (
