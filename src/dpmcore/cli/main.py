@@ -1361,8 +1361,8 @@ def export_layout(
     "--release",
     "release_code",
     default=None,
-    help="Release code for the dictionary lookups (e.g. 4.2; "
-    "default: the module version's start release).",
+    help="Release code for the dictionary lookups (e.g. 4.2), within "
+    "the module version's window (default: its latest release).",
 )
 @click.option(
     "--database",

@@ -1538,8 +1538,8 @@ class ASTGeneratorService:
             publication_date: Publication date stamped into the
                 ``dpm_release`` block; defaults to today.
             release_code: Release for the dictionary lookups (e.g.
-                ``"4.2"``). Defaults to the module version's start
-                release.
+                ``"4.2"``), within the module version's window.
+                Defaults to its latest release.
 
         Returns:
             The export, with the module's URI in ``module_uri``.
@@ -1571,8 +1571,8 @@ class ASTGeneratorService:
             publication_date: Publication date stamped into the
                 ``dpm_release`` block; defaults to today.
             release_code: Release for the dictionary lookups (e.g.
-                ``"4.2"``). Defaults to the module version's start
-                release.
+                ``"4.2"``), within the module version's window.
+                Defaults to its latest release.
 
         Returns:
             ``{variable_id: {"table", "row", "column", "sheet"}}``.
@@ -1601,8 +1601,8 @@ class ASTGeneratorService:
             publication_date: Publication date stamped into the
                 ``dpm_release`` block; defaults to today.
             release_code: Release for the dictionary lookups (e.g.
-                ``"4.2"``). Defaults to the module version's start
-                release.
+                ``"4.2"``), within the module version's window.
+                Defaults to its latest release.
 
         Returns:
             Both halves of the export.
@@ -3973,7 +3973,7 @@ extract_precondition_codes`, shared with
                 # ``operand`` and a ``condition``, read like a ``where``.
                 self.visit_WhereClauseOp(node)
 
-        extractor = _Reads(self.session)
+        extractor = _Reads()
         try:
             extractor.visit(ast)
         except SQLAlchemyError:

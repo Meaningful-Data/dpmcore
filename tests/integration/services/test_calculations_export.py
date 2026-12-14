@@ -24,6 +24,7 @@ from sqlalchemy import text
 
 from dpmcore.errors import (
     ConfigurationError,
+    Invalid,
     NotFound,
     SemanticError,
 )
@@ -83,9 +84,24 @@ def _seed_infrastructure(session):
     """Releases, data type, property and framework."""
     session.add_all(
         [
-            Release(release_id=EARLIER, code="7.0", date=date(2024, 1, 1)),
-            Release(release_id=RELEASE, code="8.0", date=date(2025, 1, 1)),
-            Release(release_id=LATER, code="8.1", date=date(2026, 1, 1)),
+            Release(
+                release_id=EARLIER,
+                code="7.0",
+                date=date(2024, 1, 1),
+                status="released",
+            ),
+            Release(
+                release_id=RELEASE,
+                code="8.0",
+                date=date(2025, 1, 1),
+                status="released",
+            ),
+            Release(
+                release_id=LATER,
+                code="8.1",
+                date=date(2026, 1, 1),
+                status="released",
+            ),
             DataType(data_type_id=1, code="m"),
             Property(property_id=1, data_type_id=1, is_metric=True),
             Organisation(org_id=1, name="Banking authority", acronym="EBA"),
@@ -454,8 +470,9 @@ class TestCalculationsForModule:
         assert ns["format_version"] == "2.0"
         assert ns["framework_code"] == "CALCFW"
         assert "dependency_modules" not in ns
+        # The latest release in the version's window, not its start
         assert ns["dpm_release"] == {
-            "release": "8.0",
+            "release": "8.1",
             "publication_date": PUBLICATION_DATE,
         }
         assert ns["dates"] == {"from": "2026-01-01", "to": "2026-12-31"}
@@ -960,7 +977,7 @@ class TestDependencyScope:
             live_table_versions=True,
         )
 
-        extractor = DependencyTableExtractor(calc_session)
+        extractor = DependencyTableExtractor()
         extractor.visit(ast)
 
         assert {read.table for read in extractor.reads} == {DEP_TABLE}
@@ -1921,6 +1938,107 @@ class TestModuleVersions:
         assert "not_evaluable" not in older
         # The own version still describes every Variable of the module.
         assert len(own["tables"][HOME_TABLE]["variables"]) == len(ROWS)
+
+
+class TestEarlierModuleVersion:
+    """A replaced module version is exported with its own table versions."""
+
+    @pytest.fixture
+    def earlier_session(self, calc_session):
+        """``CALC_HOME`` 0.9.0 holds r0020 under 19002, 1.0.0 under 11002."""
+        session = calc_session
+        session.add(
+            ModuleVersion(
+                module_vid=7,
+                module_id=1,
+                code=HOME_MODULE,
+                version_number="0.9.0",
+                from_reference_date=date(2025, 1, 1),
+                to_reference_date=date(2025, 12, 31),
+                start_release_id=EARLIER,
+                end_release_id=RELEASE,
+            )
+        )
+        _seed_table_version(
+            session,
+            table_vid=12,
+            table_id=1,
+            code=HOME_TABLE,
+            module_vid=7,
+            rows=[1],
+            release=EARLIER,
+        )
+        session.add(Variable(variable_id=19002))
+        session.add(
+            VariableVersion(
+                variable_vid=19002,
+                variable_id=19002,
+                property_id=1,
+                code="V19002",
+                start_release_id=EARLIER,
+                end_release_id=RELEASE,
+            )
+        )
+        session.add(
+            TableVersionHeader(
+                table_vid=12, header_id=102, header_vid=102, order=2
+            )
+        )
+        session.add(
+            TableVersionCell(
+                table_vid=12,
+                cell_id=1102,
+                cell_code=f"{{{HOME_TABLE}, r0020, c{COLUMN}}}",
+                variable_vid=19002,
+                is_nullable=True,
+                is_void=False,
+                is_excluded=False,
+            )
+        )
+        session.add(
+            Operation(
+                operation_id=103,
+                code="c_0004",
+                type="calculation",
+                owner_id=2,
+            )
+        )
+        session.add(
+            OperationVersion(
+                operation_vid=103,
+                operation_id=103,
+                expression=(
+                    f"{{t{HOME_TABLE}, r0020, c{COLUMN}}} <- "
+                    f"{{t{HOME_TABLE}, r0010, c{COLUMN}}} * 2"
+                ),
+                start_release_id=EARLIER,
+                end_release_id=None,
+            )
+        )
+        session.add(OperationOutput(operation_vid=103, module_vid=7))
+        session.commit()
+        return session
+
+    def test_the_outputs_are_the_variables_of_its_table_version(
+        self, earlier_session
+    ):
+        ns = _namespace(
+            ASTGeneratorService(earlier_session).calculations_for_module(
+                HOME_MODULE, "2025-06-30", PUBLICATION_DATE
+            )
+        )
+
+        assert ns["module_version"] == "0.9.0"
+        assert ns["dpm_release"]["release"] == "7.0"
+        assert ns["output_variables"] == {"19002": "m"}
+        assert ns["output_tables"][HOME_TABLE]["variables"] == {"19002": "m"}
+
+    def test_a_release_past_its_window_is_rejected(self, earlier_session):
+        """At 8.0 its cells would resolve to the tables of 1.0.0."""
+        with pytest.raises(Invalid, match="past the end"):
+            ASTGeneratorService(earlier_session).calculations_for_module(
+                HOME_MODULE, "2025-06-30", PUBLICATION_DATE, "8.0"
+            )
 
 
 class TestTestedFilingIndicators:

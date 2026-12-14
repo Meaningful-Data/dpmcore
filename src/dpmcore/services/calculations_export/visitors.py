@@ -93,7 +93,6 @@ class DAGAnalyzer(ASTTemplate):
         self,
         session: Optional[Session] = None,
         release_id: Optional[int] = None,
-        live_table_versions: bool = False,
     ) -> None:
         """Start with an empty dependency map.
 
@@ -101,13 +100,10 @@ class DAGAnalyzer(ASTTemplate):
             session: Resolves each selection into the cells it holds.
                 Without one, a selection is keyed as written.
             release_id: Release the selections are resolved against.
-            live_table_versions: Forwarded to
-                :meth:`ViewDatapointsQuery.get_table_data`.
         """
         super().__init__()
         self.session = session
         self.release_id = release_id
-        self.live_table_versions = live_table_versions
         self.inputs: List[str] = []
         self.outputs: List[str] = []
         self.dependencies: Dict[int, Dict[str, List[str]]] = {}
@@ -344,7 +340,6 @@ class DAGAnalyzer(ASTTemplate):
                     cols,
                     sheets,
                     self.release_id,
-                    live_table_versions=self.live_table_versions,
                 )
                 if not data.empty:
                     return list(data["cell_code"])
