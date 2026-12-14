@@ -6,7 +6,7 @@ and at which lag, for the ``modules`` section.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 from dpmcore.dpm_xl.ast.nodes import (
     Constant,
@@ -17,7 +17,6 @@ from dpmcore.dpm_xl.ast.nodes import (
 )
 from dpmcore.dpm_xl.ast.template import ASTTemplate
 from dpmcore.dpm_xl.ast.where_clause import WhereClauseChecker
-from dpmcore.dpm_xl.model_queries import ViewDatapointsQuery
 from dpmcore.dpm_xl.utils import tokens
 from dpmcore.errors import Invalid
 from dpmcore.services.script_document.modules import (
@@ -26,9 +25,6 @@ from dpmcore.services.script_document.modules import (
     RefDateLag,
     combine_lags,
 )
-
-if TYPE_CHECKING:
-    from sqlalchemy.orm import Session
 
 
 def _constrains_ref_period(condition: Any) -> bool:
@@ -59,24 +55,15 @@ class DependencyTableExtractor(ASTTemplate):
     ``time_shift`` with ``previous`` it sits in.
     """
 
-    def __init__(self, session: "Session") -> None:
-        """Collect the reads using *session* for the datapoint lookups."""
+    def __init__(self) -> None:
+        """Start with no reads collected."""
         super().__init__()
-        self.session = session
         self.reads: List[Read] = []
         self._statement = 0
         self._lag: Optional[RefDateLag] = AT_T
         self._branch: Tuple[Tuple[int, str], ...] = ()
         self._conditionals = 0
         self._shift: Optional[Tuple[Any, str]] = None
-        # Operands repeat across a module's calculations, and
-        # get_filtered_datapoints is uncached: without this, the same
-        # selection is resolved once per occurrence, each time reloading
-        # the release sort orders behind the live-version filter.
-        self._datapoints_cache: Dict[
-            tuple[str, tuple[str, ...], tuple[str, ...], tuple[str, ...]],
-            List[int],
-        ] = {}
 
     def visit_Start(self, node: Any) -> None:
         """Visit each statement, numbered by its position."""
@@ -203,51 +190,24 @@ class DependencyTableExtractor(ASTTemplate):
             self._visit_at(node.operand, combine_lags(self._lag, lag))
 
     def _variable_ids(self, table: str, node: VarID) -> List[int]:
-        """Return the datapoint ids *node* selects, resolved once per key.
+        """Return the datapoint ids *node* selects.
+
+        Read off the data that operand checking attached to it, so they
+        come from the table versions the script is resolved at.
 
         Args:
             table: The operand's table code, already known non-empty.
-            node: The operand to resolve.
+            node: The resolved operand.
 
         Returns:
             The distinct ``VariableID``s the selection covers.
         """
-        key = (
-            table,
-            tuple(node.rows or ()),
-            tuple(node.cols or ()),
-            tuple(node.sheets or ()),
-        )
-        cached = self._datapoints_cache.get(key)
-        if cached is not None:
-            return cached
-
-        # No release on the datapoints query on purpose. The table
-        # version is already pinned to the live one, and windowing the
-        # module join as well would empty the read for a table whose
-        # live version has moved into a newer module version. The
-        # ``modules`` section applies the release scoping.
-        datapoints_df = ViewDatapointsQuery.get_filtered_datapoints(
-            self.session,
-            table,
-            {"rows": node.rows, "cols": node.cols, "sheets": node.sheets},
-            live_table_versions=True,
-        )
+        data = node.data
+        if data is None or data.empty:
+            return []
         # A grey cell carries no variable: it is part of the rendering,
         # never a datapoint, and its NaN would poison the id list.
-        variable_ids = (
-            []
-            if datapoints_df.empty
-            else [
-                int(v)
-                for v in datapoints_df["variable_id"]
-                .dropna()
-                .unique()
-                .tolist()
-            ]
-        )
-        self._datapoints_cache[key] = variable_ids
-        return variable_ids
+        return [int(v) for v in data["variable_id"].dropna().unique()]
 
     def visit_VarID(self, node: VarID) -> None:
         """Record the datapoints the node selects, at the current lag.

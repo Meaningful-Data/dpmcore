@@ -114,8 +114,8 @@ class CalculationsExporter:
                 listed in ``modules``.
             publication_date: Publication date stamped into the
                 ``dpm_release`` block; defaults to today.
-            release_id: Release for the dictionary lookups. Defaults to
-                the module version's start release.
+            release_id: Release for the dictionary lookups, within the
+                module version's window. Defaults to its latest release.
 
         Returns:
             The export and its datapoint map.
@@ -125,7 +125,8 @@ class CalculationsExporter:
                 ``OperationOutput`` table.
             NotFound: If the module version, its owner or its
                 calculations cannot be resolved.
-            Invalid: If the parsed script does not have one statement
+            Invalid: If ``release_id`` is outside the module version's
+                window, the parsed script does not have one statement
                 per calculation, or holds a node Script Format 2.0
                 cannot express.
             SemanticError: ``6-4`` if the calculations form a cycle,
@@ -137,8 +138,7 @@ class CalculationsExporter:
             session, module_code, reference_date
         )
         module_meta = get_module_metadata(session, module_vid)
-        if release_id is None:
-            release_id = module_meta["start_release_id"]
+        release_id = _release_id(session, module_vid, module_meta, release_id)
         window = reference_window(session, module_meta, release_id)
         module_owner = _module_owner(module_meta)
         module_uri, framework_code = get_module_uri(session, module_vid)
@@ -159,7 +159,6 @@ class CalculationsExporter:
             ast,
             release_id,
             is_scripting=True,
-            live_table_versions=True,
         )
 
         # The with-context is on the inner operands now, so the wrapper
@@ -167,7 +166,7 @@ class CalculationsExporter:
         # fully-resolved VarIDs.
         unwrap_with_expressions(ast)
 
-        dependencies = DependencyTableExtractor(session)
+        dependencies = DependencyTableExtractor()
         dependencies.visit(ast)
         enricher = VarIDDataEnricher(operands.data)
         enricher.visit(ast)
@@ -370,9 +369,9 @@ class CalculationsExporter:
             id(child): code
             for child, code in zip(ast.children, operation_codes, strict=True)
         }
-        DAGAnalyzer(
-            self.session, release_id, live_table_versions=True
-        ).create_dag(ast, operation_codes=operation_codes)
+        DAGAnalyzer(self.session, release_id).create_dag(
+            ast, operation_codes=operation_codes
+        )
         return [code_by_child.get(id(child)) for child in ast.children]
 
     def _outputs(
@@ -451,9 +450,9 @@ def _warn_on_default_data_types(
 ) -> None:
     """Warn when a datapoint's data type fell back to the ``"m"`` default.
 
-    Operand datapoints come from each table's *live* version, while
-    their data types are resolved in the release window the export is
-    keyed at. A variable introduced after that release therefore
+    Operand datapoints come from the table versions at the export's
+    release, and their data types from the variable versions in that
+    release window. A variable version the window misses therefore
     resolves to nothing and silently becomes ``"m"``; saying which ones
     turns a wrong data type in the export into a visible one.
 
@@ -478,6 +477,59 @@ def _warn_on_default_data_types(
         what,
         ", ".join(missing[:20]) + (", ..." if len(missing) > 20 else ""),
     )
+
+
+def _release_id(
+    session: "Session",
+    module_vid: int,
+    module_meta: Dict[str, Any],
+    release_id: Optional[int],
+) -> Optional[int]:
+    """Return the release a module version's calculations are read at.
+
+    By default the latest release in the module version's window, the
+    one its validation script is resolved at; a given release must fall
+    in that window. Either way a version a later one replaced is read
+    with its own table versions, never with those of its successor.
+
+    Args:
+        session: SQLAlchemy session.
+        module_vid: The exported module version.
+        module_meta: Its metadata, for the start release fallback.
+        release_id: The release asked for, or ``None``.
+
+    Returns:
+        That release's id; the start release when none matches.
+
+    Raises:
+        Invalid: If ``release_id`` is outside the module version's
+            window.
+    """
+    from dpmcore.orm.infrastructure import Release
+    from dpmcore.orm.packaging import ModuleVersion
+    from dpmcore.services.ast_generator import ASTGeneratorService
+
+    service = ASTGeneratorService(session)
+    module_version = session.get(ModuleVersion, module_vid)
+    if release_id is not None:
+        release = session.get(Release, release_id)
+        try:
+            service._resolve_explicit_release(
+                getattr(release, "code", None) or str(release_id),
+                module_version,
+                module_meta["code"],
+                module_meta["version_number"],
+            )
+        except ValueError as exc:
+            raise Invalid(
+                title="Release outside the module version",
+                description=str(exc),
+            ) from exc
+        return release_id
+    latest = service._latest_release_in_window(module_version)
+    if latest is None:
+        return module_meta["start_release_id"]
+    return int(latest.release_id)
 
 
 def _module_owner(module_meta: Dict[str, Any]) -> str:

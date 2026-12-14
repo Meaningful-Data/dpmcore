@@ -651,8 +651,8 @@ that defines the Variables of its operand.
      - Publication date stamped into the ``dpm_release`` block.
        Defaults to today.
    * - ``--release TEXT``
-     - Release code for the dictionary lookups, e.g. ``4.2``. Defaults
-       to the exported module version's start release.
+     - Release code for the dictionary lookups, e.g. ``4.2``, within the
+       exported module version's window. Defaults to its latest release.
    * - ``--output PATH``
      - Where to write the export. Defaults to
        ``<owner>-<module_code>-<module_version>.json`` in the current

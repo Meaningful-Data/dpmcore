@@ -71,7 +71,7 @@ def _reads(script):
     """
     ast = _parse(script)
     unwrap_with_expressions(ast)
-    extractor = DependencyTableExtractor(session=None)
+    extractor = DependencyTableExtractor()
     extractor._variable_ids = lambda table, node: [int(node.rows[0])]
     extractor.visit(ast)
     return extractor
@@ -772,7 +772,7 @@ class TestUnresolvableOperands:
 
     def test_an_operand_without_a_table_is_skipped(self):
         """A with-context operand never reaches the database untouched."""
-        extractor = DependencyTableExtractor(session=None)
+        extractor = DependencyTableExtractor()
         extractor.visit_VarID(VarID(None, ["0010"], None, None, None, None))
 
         assert extractor.reads == []
