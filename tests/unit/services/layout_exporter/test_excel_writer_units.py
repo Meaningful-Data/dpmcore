@@ -1697,7 +1697,7 @@ def _cells_with(ws, text):
 
 def test_top_rows_keeps_the_legacy_geometry_without_table_modelling():
     assert ew._top_rows(0, 0)[1:] == (2, 4)
-    assert ew._top_rows(0, 2)[1:] == (2, 6)
+    assert ew._top_rows(0, 2)[1:] == (2, 5)
 
 
 def test_top_rows_makes_room_for_the_table_level_block():
@@ -1705,7 +1705,7 @@ def test_top_rows_makes_room_for_the_table_level_block():
     assert ew._top_rows(1, 0) == (3, 5, 5)
     assert ew._top_rows(3, 0) == (3, 7, 7)
     # With sheets, their block follows the table's after its gap row.
-    assert ew._top_rows(3, 1) == (3, 7, 10)
+    assert ew._top_rows(3, 1) == (3, 7, 9)
 
 
 def test_table_level_modelling_is_written_under_the_title():
@@ -1785,8 +1785,8 @@ def test_table_level_block_comes_before_the_sheet_block():
 
     assert ws["B3"].value == "Whole table"
     assert ws["D5"].value == "(z:DOM) M"
-    assert ws["B6"].value == "Sheet per Sheet"
-    assert ws["D8"].value == "Columns"
+    assert ws["B5"].value == "Sheet per Sheet"
+    assert ws["D7"].value == "Columns"
 
 
 def test_table_level_dimension_without_a_member_shows_the_dimension():
@@ -1882,11 +1882,13 @@ def test_table_level_block_comment_disabled():
     assert ws["B3"].comment is None
 
 
-def test_top_rows_gives_each_sheet_label_its_own_row():
-    # Two label rows push the sheet row, the gap and "Columns" down.
-    assert ew._top_rows(0, 1, 2) == (3, 2, 6)
-    assert ew._top_rows(3, 1, 2) == (3, 7, 11)
-    # One label row, the default, keeps today's geometry.
+def test_top_rows_gives_each_sheet_annotation_its_own_row():
+    # The second annotation row pushes the gap and "Columns" down.
+    assert ew._top_rows(0, 1, 2) == (3, 2, 5)
+    assert ew._top_rows(3, 1, 2) == (3, 7, 10)
+    # Further Z headers take one row each, below the first one's.
+    assert ew._top_rows(0, 2, 2) == (3, 2, 6)
+    # One annotation row is the default.
     assert ew._top_rows(0, 1, 1) == ew._top_rows(0, 1)
 
 
@@ -1923,25 +1925,119 @@ def test_every_context_item_of_a_sheet_is_rendered():
     wb = ExcelLayoutWriter([_one_sheet_layout(cats)], ExportConfig()).write()
     ws = wb["T (0002)"]
 
-    # One row per item, then the sheet row, a gap and "Columns".
+    # One row per item, the sheet label on the first one's, then a
+    # gap and "Columns".
+    assert ws["B2"].value == "Sheet: Sheet A"
     assert ws["D2"].value == "(qx2010:qTE) CCP"
+    assert ws["B3"].value is None
     assert ws["D3"].value == "(qx2018:qOR) NQ"
-    assert ws["B4"].value == "Sheet: Sheet A"
-    assert ws["D5"].value is None
-    assert ws["D6"].value == "Columns"
+    assert ws["D4"].value is None
+    assert ws["D5"].value == "Columns"
     assert ws["D2"].font.b
     assert ws["D3"].font.b
 
 
-def test_single_item_sheet_keeps_its_layout():
+def test_sheet_label_shares_the_row_of_its_categorisation():
+    """Regression for #536: the label was written one row below."""
     cats = [_dm(code="qEDA", domain="qTE", member="CCP", mc="qx2010")]
     wb = ExcelLayoutWriter([_one_sheet_layout(cats)], ExportConfig()).write()
     ws = wb["T (0002)"]
 
+    assert ws["B2"].value == "Sheet: Sheet A"
     assert ws["D2"].value == "(qx2010:qTE) CCP"
-    assert ws["B3"].value == "Sheet: Sheet A"
+    assert ws["D3"].value is None
+    assert ws["D4"].value == "Columns"
+
+
+def test_sheet_without_categorisation_leaves_no_empty_row():
+    wb = ExcelLayoutWriter([_one_sheet_layout([])], ExportConfig()).write()
+    ws = wb["T (0002)"]
+
+    assert ws["B2"].value == "Sheet: Sheet A"
+    assert ws["D2"].value is None
+    assert ws["D3"].value is None
+    assert ws["D4"].value == "Columns"
+
+
+def _fixed_sheets_layout(*sheets):
+    """A single-worksheet table with *sheets* as fixed context."""
+    return TableLayout(
+        table_vid=1,
+        table_code="T",
+        table_name="T",
+        rows=[_h(1, direction="y", code="0010", label="Row")],
+        columns=[_h(10, direction="x", code="0010", label="Col")],
+        sheets=list(sheets),
+        cells={
+            (1, 10, None): CellData(
+                row_header_id=1,
+                col_header_id=10,
+                sheet_header_id=None,
+                variable_vid=901,
+                variable_id=901,
+                data_type_code="m",
+            ),
+        },
+    )
+
+
+def _keyed_sheet(hid, label, cats):
+    """A key Z header with a subcategory."""
+    return _h(
+        hid,
+        direction="z",
+        code="",
+        label=label,
+        cats=cats,
+        is_key=True,
+        sub_code="S1",
+        sub_cat="CAT",
+        sub_desc="Subcategory",
+    )
+
+
+_SUBCATEGORY_TEXT = "(CAT:S1(CAT))  (Subcategory) <Key value> "
+
+
+def test_fixed_sheet_subcategory_goes_below_its_categorisation():
+    """#536: sharing the label's row must not overwrite either text."""
+    cats = [_dm(code="qEBB", domain="qEC", member="Class", mc="qEBB")]
+    layout = _fixed_sheets_layout(_keyed_sheet(20, "Class", cats))
+    ws = ExcelLayoutWriter([layout], ExportConfig()).write()["T"]
+
+    assert ws["B2"].value == "Sheet per Class"
+    assert ws["D2"].value == "(qEBB:qEC) Class"
+    assert ws["B3"].value is None
+    assert ws["D3"].value == _SUBCATEGORY_TEXT
     assert ws["D4"].value is None
     assert ws["D5"].value == "Columns"
+
+
+def test_fixed_sheet_subcategory_without_categorisation():
+    layout = _fixed_sheets_layout(_keyed_sheet(20, "Class", []))
+    ws = ExcelLayoutWriter([layout], ExportConfig()).write()["T"]
+
+    assert ws["B2"].value == "Sheet per Class"
+    assert ws["D2"].value == _SUBCATEGORY_TEXT
+    assert ws["D3"].value is None
+    assert ws["D4"].value == "Columns"
+
+
+def test_second_fixed_sheet_goes_below_the_first_ones_annotations():
+    cats = [_dm(code="qEBB", domain="qEC", member="Class", mc="qEBB")]
+    layout = _fixed_sheets_layout(
+        _keyed_sheet(20, "First", cats),
+        _keyed_sheet(21, "Second", cats),
+    )
+    ws = ExcelLayoutWriter([layout], ExportConfig()).write()["T"]
+
+    assert ws["B2"].value == "Sheet per First"
+    assert ws["D2"].value == "(qEBB:qEC) Class"
+    assert ws["D3"].value == _SUBCATEGORY_TEXT
+    assert ws["B4"].value == "Sheet per Second"
+    assert ws["D4"].value == _SUBCATEGORY_TEXT
+    assert ws["D5"].value is None
+    assert ws["D6"].value == "Columns"
 
 
 def _parent_last_layout():

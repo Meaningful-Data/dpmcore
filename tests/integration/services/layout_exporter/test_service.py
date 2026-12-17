@@ -1245,5 +1245,5 @@ def test_multi_item_sheet_renders_every_context_item(
     assert ws["D3"].value == (
         "(qx2018:qOR) Non-Qualified Central Clearing Counterparty"
     )
-    assert ws["B4"].value.startswith("Sheet: All CCR exposures excluding")
-    assert ws["D6"].value == "Columns"
+    assert ws["B2"].value.startswith("Sheet: All CCR exposures excluding")
+    assert ws["D5"].value == "Columns"

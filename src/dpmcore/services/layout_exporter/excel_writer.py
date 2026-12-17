@@ -296,8 +296,9 @@ class ExcelLayoutWriter:
         # Next: a gap row, one row per table-level dimension, then
         #       another gap row (only for tables with modelling of
         #       their own)
-        # Next: Z-axis annotation label, one row per annotated Z
-        #       header, then a gap row (only for tables with sheets)
+        # Next: one row per annotated Z header, the first one taking
+        #       as many as its annotations need, then a gap row (only
+        #       for tables with sheets)
         # Next: "Columns" label + row annotation dimension headers
         # Next: column header depth levels (start + 1 + depth)
         # Then: column code row (if enabled)
@@ -306,15 +307,20 @@ class ExcelLayoutWriter:
         # The table's own modelling is an annotation like those around
         # the grid, so it goes with them.
         table_dims = _table_level_dimensions(layout) if cfg.annotate else []
-        # One annotation label row per item of the first Z header's
-        # modelling (context items and property); at least one row.
+        # One annotation row per item of the first Z header's modelling
+        # (context items and property), then one for its subcategory;
+        # the header's label takes a row even without annotations.
         sheet_label_dims = (
             active_sheets[0].categorisations if active_sheets else []
         )
-        table_block_row, sheet_label_row, col_header_start_row = _top_rows(
+        first_sheet_rows = len(sheet_label_dims)
+        if active_sheets and _has_subcategory(active_sheets[0]):
+            first_sheet_rows += 1
+        first_sheet_rows = max(first_sheet_rows, 1)
+        table_block_row, first_sheet_row, col_header_start_row = _top_rows(
             len(table_dims),
             len(active_sheets),
-            max(len(sheet_label_dims), 1),
+            first_sheet_rows,
         )
         col_label_rows = layout.max_col_depth + 1
         col_code_row = (
@@ -379,11 +385,13 @@ class ExcelLayoutWriter:
 
         # --- Sheet header (Z-axis) ---
         # For tables with sheets:
-        #   First rows: annotation labels, one per item of the first
-        #           Z header's modelling (at least one row)
-        #   Next rows: "Sheet: {label}" (one worksheet per sheet) or
-        #           "Sheet per {label}" (Z header as fixed context),
-        #           plus the annotation value in the data columns
+        #   First row: "Sheet: {label}" (one worksheet per sheet) or
+        #           "Sheet per {label}" (Z header as fixed context).
+        #           The data columns hold its annotations from that row
+        #           down: one per item of its modelling, then its
+        #           subcategory
+        #   Next rows: one per further Z header, with its label and
+        #           its subcategory
         #   Following row: empty gap
         if active_sheets:
             # Annotation labels in data_start_col, in the
@@ -393,16 +401,22 @@ class ExcelLayoutWriter:
                     f"({dm.member_code}:{dm.domain_code}) {dm.member_label}"
                 )
                 ann_label_cell = ws.cell(
-                    row=sheet_label_row + offset,
+                    row=first_sheet_row + offset,
                     column=data_start_col,
                     value=label_text,
                 )
                 ann_label_cell.font = Font(bold=True, size=9)
                 ann_label_cell.alignment = Alignment(horizontal="left")
 
-            first_sheet_row = sheet_label_row + max(len(sheet_label_dims), 1)
             for sheet_idx, sh in enumerate(active_sheets):
-                sheet_row = first_sheet_row + sheet_idx
+                if sheet_idx == 0:
+                    sheet_row = first_sheet_row
+                    subcategory_row = first_sheet_row + len(sheet_label_dims)
+                else:
+                    sheet_row = (
+                        first_sheet_row + first_sheet_rows + sheet_idx - 1
+                    )
+                    subcategory_row = sheet_row
 
                 # Sheet header label + annotation value
                 prefix = "Sheet: " if per_sheet else "Sheet per "
@@ -419,7 +433,7 @@ class ExcelLayoutWriter:
                 )
 
                 # Annotation value: SubCategory info
-                if sh.subcategory_code and sh.subcategory_cat_code:
+                if _has_subcategory(sh):
                     cat = sh.subcategory_cat_code
                     sc_code = sh.subcategory_code
                     sc_desc = sh.subcategory_description
@@ -427,7 +441,9 @@ class ExcelLayoutWriter:
                     if sh.is_key:
                         ann_val += " <Key value> "
                     ann_val_cell = ws.cell(
-                        row=sheet_row, column=data_start_col, value=ann_val
+                        row=subcategory_row,
+                        column=data_start_col,
+                        value=ann_val,
                     )
                     ann_val_cell.font = Font(size=9)
                     ann_val_cell.alignment = Alignment(horizontal="left")
@@ -1078,13 +1094,13 @@ class ExcelLayoutWriter:
 def _top_rows(
     table_dim_count: int,
     sheet_count: int,
-    sheet_label_rows: int = 1,
+    first_sheet_rows: int = 1,
 ) -> tuple[int, int, int]:
     """Rows of the blocks between the title and the column headers.
 
-    Returns ``(table-level block row, first Z-axis label row,
-    "Columns" row)``. The Z-axis block has ``sheet_label_rows``
-    annotation label rows, then one row per Z header. Each block is
+    Returns ``(table-level block row, first Z header row, "Columns"
+    row)``. The first Z header takes ``first_sheet_rows`` rows, its
+    annotations included, and any other takes one. Each block is
     followed by a gap row, and the table-level one is kept a row away
     from the title as well; a table with neither keeps the two empty
     rows it always had under its title.
@@ -1093,13 +1109,18 @@ def _top_rows(
     next_row = 2
     if table_dim_count:
         next_row = table_block_row + table_dim_count + 1
-    sheet_label_row = next_row
+    first_sheet_row = next_row
     if sheet_count:
-        # Annotation labels, one row per Z header, gap.
-        next_row += sheet_label_rows + sheet_count + 1
+        # First Z header, one row per further one, gap.
+        next_row += first_sheet_rows + (sheet_count - 1) + 1
     if not table_dim_count and not sheet_count:
         next_row += 2
-    return table_block_row, sheet_label_row, next_row
+    return table_block_row, first_sheet_row, next_row
+
+
+def _has_subcategory(header: LayoutHeader) -> bool:
+    """Whether the header's members are restricted to a subcategory."""
+    return bool(header.subcategory_code and header.subcategory_cat_code)
 
 
 def _table_level_dimensions(layout: TableLayout) -> list[DimensionMember]:
