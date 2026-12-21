@@ -18,6 +18,11 @@ from typing import List
 # Access system tables that should never be migrated.
 _SYSTEM_TABLE_PREFIXES = ("MSys", "~")
 _DATE_FORMAT_TABLES = ("Release",)
+# mdb-export's default DateTime format is the US "%m/%d/%y %H:%M:%S",
+# which the migration reads day-first, swapping day and month whenever
+# the day is <= 12. Every other table is exported with ISO dates.
+_ISO_DATE_FORMAT = "%Y-%m-%d"
+_ISO_DATETIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
 class ExportCsvError(Exception):
@@ -130,16 +135,20 @@ class ExportCsvService:
         cmd = ["mdb-export", "-d", ","]  # noqa: S607
         if table in _DATE_FORMAT_TABLES:
             cmd += ["-T", "%Y-%m-%d"]
+        else:
+            cmd += ["-D", _ISO_DATE_FORMAT, "-T", _ISO_DATETIME_FORMAT]
         cmd += [access_path, table]
 
+        # Read raw bytes: text mode would translate the CRLF line breaks
+        # stored inside Access text fields into LF.
         try:
-            csv_text = subprocess.check_output(cmd, text=True)  # noqa: S603
+            csv_bytes = subprocess.check_output(cmd)  # noqa: S603
         except subprocess.CalledProcessError as exc:
             raise ExportCsvError(
                 f"Failed to export table '{table}' from '{access_path}': {exc}"
             ) from exc
 
-        target_path.write_text(csv_text, encoding="utf-8")
+        target_path.write_bytes(csv_bytes)
 
     def export_safely(
         self, access_path: str, output_dir: Path

@@ -243,6 +243,11 @@ Export all user tables from a Microsoft Access database to CSV files.
 Requires **mdb-tools** (``mdb-tables`` + ``mdb-export``) to be installed and
 available in ``PATH``.  Tables are exported in parallel (up to 8 workers).
 
+Dates are written in ISO format (``YYYY-MM-DD HH:MM:SS``; ``Release`` dates
+as ``YYYY-MM-DD``), so they are never ambiguous when the CSVs are loaded.
+The ``mdb-export`` output is written byte for byte, so line breaks inside
+text fields keep their original ``\r\n``.
+
 .. code-block:: text
 
    dpmcore export-csv SOURCE [--output-dir PATH]
