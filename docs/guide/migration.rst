@@ -147,7 +147,15 @@ Type handling
 ~~~~~~~~~~~~~
 
 - **mdb-tools backend**: CSV data is read as strings, then numeric
-  columns are auto-detected via ``pd.to_numeric``.
+  columns are auto-detected via ``pd.to_numeric``.  ``mdb-export`` is
+  asked for ISO dates (``-D "%Y-%m-%d" -T "%Y-%m-%d %H:%M:%S"``),
+  because its default US format (``%m/%d/%y``) would be read day-first
+  and swap day and month.  Its output is read as raw bytes, so the
+  ``\r\n`` line breaks stored inside Access text fields are kept.
+
+  Two limits come from mdb-tools itself: characters outside the Unicode
+  Basic Multilingual Plane (for example ``𝑚``) are exported as ``?``, and
+  date-times lose their milliseconds.
 - **pyodbc backend**: Column types from the Access schema metadata
   (``cursor.description``) are used to enforce types.  Text columns
   that contain numeric-looking values (e.g. postal codes ``"01234"``)

@@ -27,7 +27,7 @@ def service(sqlite_engine):
 
 class TestMigrateMdbtoolsSuccess:
     def test_returns_migration_result(self, service):
-        csv_data = "id,name\n1,Alice\n2,Bob\n"
+        csv_data = b"id,name\n1,Alice\n2,Bob\n"
 
         with patch("subprocess.check_output") as mock_sub:
             mock_sub.side_effect = [
@@ -46,14 +46,45 @@ class TestMigrateMdbtoolsSuccess:
         with patch("subprocess.check_output") as mock_sub:
             mock_sub.side_effect = [
                 "T1\nT2\n",
-                "a,b\n1,2\n",
-                "x,y\n3,4\n5,6\n",
+                b"a,b\n1,2\n",
+                b"x,y\n3,4\n5,6\n",
             ]
             result = service.migrate_from_access("/fake.accdb")
 
         assert result.tables_migrated == 2
         assert result.total_rows == 3
         assert result.table_details == {"T1": 1, "T2": 2}
+
+    def test_mdb_export_requests_iso_dates(self, service):
+        with patch("subprocess.check_output") as mock_sub:
+            mock_sub.side_effect = ["Users\n", b"id\n1\n"]
+            service.migrate_from_access("/fake.accdb")
+
+        export_cmd = mock_sub.call_args_list[1].args[0]
+        assert export_cmd == [
+            "mdb-export",
+            "-D",
+            "%Y-%m-%d",
+            "-T",
+            "%Y-%m-%d %H:%M:%S",
+            "/fake.accdb",
+            "Users",
+        ]
+
+    def test_mdb_export_keeps_crlf_inside_text_fields(
+        self, service, sqlite_engine
+    ):
+        csv_data = b'id,note\n1,"line1\r\nline2"\n'
+
+        with patch("subprocess.check_output") as mock_sub:
+            mock_sub.side_effect = ["Users\n", csv_data]
+            service.migrate_from_access("/fake.accdb")
+
+        with sqlite_engine.connect() as conn:
+            note = conn.execute(
+                text("SELECT note FROM Users WHERE id = 1")
+            ).scalar_one()
+        assert note == "line1\r\nline2"
 
 
 class TestMigratePyodbcFallback:
@@ -237,8 +268,8 @@ class TestLoadTableAgainstOrmSchema:
 class TestSystemTablesFiltered:
     def test_mdbtools_filters_system_tables(self, service):
         raw_tables = "Users\nMSysObjects\nMSysACEs\n~TmpTable\nOrders\n"
-        csv_users = "id\n1\n"
-        csv_orders = "id\n2\n"
+        csv_users = b"id\n1\n"
+        csv_orders = b"id\n2\n"
 
         with patch("subprocess.check_output") as mock_sub:
             mock_sub.side_effect = [
@@ -617,7 +648,7 @@ class TestOutputPathOverride:
         with patch("subprocess.check_output") as mock_sub:
             mock_sub.side_effect = [
                 "Organisation\n",
-                "OrgID,Name,Acronym,IDPrefix\n1,EBA,EBA,1\n",
+                b"OrgID,Name,Acronym,IDPrefix\n1,EBA,EBA,1\n",
             ]
             target = tmp_path / "renamed.db"
             result = service.migrate_from_access(

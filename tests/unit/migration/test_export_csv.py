@@ -41,29 +41,48 @@ def test_export_table_release_uses_date_format(tmp_path):
     target = tmp_path / "Release.csv"
 
     with patch(
-        "subprocess.check_output", return_value="id\n1\n"
+        "subprocess.check_output", return_value=b"id\n1\n"
     ) as mock_output:
         service._export_table("/fake.accdb", "Release", target)
 
     mock_output.assert_called_once_with(
         ["mdb-export", "-d", ",", "-T", "%Y-%m-%d", "/fake.accdb", "Release"],
-        text=True,
     )
-    assert target.read_text(encoding="utf-8") == "id\n1\n"
+    assert target.read_bytes() == b"id\n1\n"
 
 
-def test_export_table_non_release_without_date_format(tmp_path):
+def test_export_table_preserves_crlf_inside_fields(tmp_path):
+    service = ExportCsvService()
+    target = tmp_path / "OperationVersion.csv"
+    csv_bytes = b'OperationVID,Expression\n1,"line1\r\nline2"\n'
+
+    with patch("subprocess.check_output", return_value=csv_bytes):
+        service._export_table("/fake.accdb", "OperationVersion", target)
+
+    assert target.read_bytes() == csv_bytes
+
+
+def test_export_table_non_release_uses_iso_datetime_format(tmp_path):
     service = ExportCsvService()
     target = tmp_path / "Module.csv"
 
     with patch(
-        "subprocess.check_output", return_value="id\n1\n"
+        "subprocess.check_output", return_value=b"id\n1\n"
     ) as mock_output:
         service._export_table("/fake.accdb", "Module", target)
 
     mock_output.assert_called_once_with(
-        ["mdb-export", "-d", ",", "/fake.accdb", "Module"],
-        text=True,
+        [
+            "mdb-export",
+            "-d",
+            ",",
+            "-D",
+            "%Y-%m-%d",
+            "-T",
+            "%Y-%m-%d %H:%M:%S",
+            "/fake.accdb",
+            "Module",
+        ],
     )
 
 

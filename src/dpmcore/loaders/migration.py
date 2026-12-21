@@ -24,7 +24,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
-from io import StringIO
+from io import BytesIO
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -39,6 +39,8 @@ logger = logging.getLogger(__name__)
 
 # Access system tables that should never be migrated.
 _SYSTEM_TABLE_PREFIXES = ("MSys", "~")
+_MDB_EXPORT_DATE_FORMAT = "%Y-%m-%d"
+_MDB_EXPORT_DATETIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 # Rows read from / written to a database per round trip when copying
 # from another DPM database.
@@ -464,11 +466,23 @@ class MigrationService:
 
         data: Dict[str, Any] = {}
         for table in table_names:
-            csv_text = subprocess.check_output(  # noqa: S603
-                ["mdb-export", access_path, table],  # noqa: S607
-                text=True,
+            # Force ISO dates: mdb-export's default DateTime format is
+            # the US "%m/%d/%y %H:%M:%S", which the temporal coercion
+            # would read day-first and swap day and month (day <= 12).
+            # Read raw bytes: text mode would translate the CRLF line
+            # breaks stored inside Access text fields into LF.
+            csv_bytes = subprocess.check_output(  # noqa: S603
+                [  # noqa: S607
+                    "mdb-export",
+                    "-D",
+                    _MDB_EXPORT_DATE_FORMAT,
+                    "-T",
+                    _MDB_EXPORT_DATETIME_FORMAT,
+                    access_path,
+                    table,
+                ],
             )
-            df = pd.read_csv(StringIO(csv_text), dtype=str)
+            df = pd.read_csv(BytesIO(csv_bytes), dtype=str, encoding="utf-8")
             # Attempt numeric conversion where possible.
             data[table] = self._coerce_numeric_columns(df)
 
