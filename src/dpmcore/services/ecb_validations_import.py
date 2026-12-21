@@ -1,4 +1,20 @@
-"""Import ECB validation rules from a CSV file into the DPM database.
+"""Import ECB validation rules from a CSV or Excel file into the DPM database.
+
+Two layouts are accepted, as CSV or as an Excel workbook (``.xlsx`` /
+``.xlsm``):
+
+* the dpmcore layout: ``vr_code``, ``start_release`` (required) and
+  optionally ``end_release``, ``expression``, ``precondition``,
+  ``description``, ``is_active``, ``severity``, ``from_submission_date``;
+* the validator's validations import/export template: ``Code``,
+  ``StartRelease``, ``EndRelease``, ``Expression``, ``Precondition
+  Expression``, ``Description``, ``Default Severity``, ``Default
+  IsActive``, ``Default FromSubmissionDate`` (its other columns are
+  ignored). Empty ``Default Severity`` / ``Default IsActive`` mean
+  ``Error`` / ``Yes``, as the template documents.
+
+A workbook is read from its ``Validations`` sheet, or its first sheet
+when there is none.
 
 ECB's IDs are pinned to a reserved block so they stay stable across
 releases, instead of drifting with the rest of the dataset. That only
@@ -38,6 +54,21 @@ from dpmcore.services.scope_calculator import ScopeCalculatorService
 from dpmcore.services.syntax import SyntaxService
 
 _RELEASE_CODE_MAP = {"3.2": "3.4"}
+_EXCEL_SUFFIXES = frozenset({".xlsx", ".xlsm"})
+_EXCEL_SHEET = "Validations"
+
+# Validator template header (lower-cased) -> dpmcore column.
+_TEMPLATE_COLUMNS = {
+    "code": "vr_code",
+    "precondition expression": "precondition",
+    "startrelease": "start_release",
+    "endrelease": "end_release",
+    "default severity": "severity",
+    "default isactive": "is_active",
+    "default fromsubmissiondate": "from_submission_date",
+}
+# Template defaults for empty cells (see its "How to fill" sheet).
+_TEMPLATE_DEFAULTS = {"severity": "Error", "is_active": "Yes"}
 _ECB_UUID_NAMESPACE = uuid.UUID("2aa31856-3c3b-4e53-9e37-ef7c7dd2486a")
 
 
@@ -80,7 +111,7 @@ class EcbValidationsImportResult:
 
 
 class EcbValidationsImportService:
-    """Import ECB validation rules from a CSV export into a DPM database."""
+    """Import ECB validation rules from a CSV or Excel file into a DPM DB."""
 
     # Pinned instead of computed via max+1, so they no longer drift as
     # organisations/prefixes are added upstream.
@@ -96,24 +127,13 @@ class EcbValidationsImportService:
         self._engine = engine
 
     def import_csv(self, csv_path: str) -> EcbValidationsImportResult:
-        """Parse *csv_path* and persist the ECB validations it contains."""
-        path = Path(csv_path)
-        if not path.exists():
-            raise EcbValidationsImportError(
-                f"ECB validations file '{csv_path}' does not exist."
-            )
-        if not path.is_file():
-            raise EcbValidationsImportError(
-                f"ECB validations file path '{csv_path}' is not a file."
-            )
+        """Parse *csv_path* and persist the ECB validations it contains.
 
-        import pandas as pd  # lazy
-
-        df = pd.read_csv(
-            path, dtype=str, keep_default_na=False, na_values=[""]
-        )
-
-        df.columns = df.columns.str.strip().str.lower()
+        Despite the name, *csv_path* may also be an Excel workbook and
+        may use the validator template layout; see
+        :meth:`read_validations_file`.
+        """
+        df = self.read_validations_file(csv_path)
 
         warnings: List[str] = []
         session = sessionmaker(bind=self._engine)()
@@ -133,6 +153,97 @@ class EcbValidationsImportService:
 
         self._verify_persisted(warnings)
         return result
+
+    @staticmethod
+    def read_validations_file(file_path: str) -> Any:
+        """Load an ECB validations file into a dpmcore-layout DataFrame.
+
+        CSV (UTF-8) and Excel (``.xlsx`` / ``.xlsm``) files are read
+        with every cell as text. Column names are stripped and
+        lower-cased, and the validator template's columns are renamed
+        to their dpmcore equivalents (see the module docstring).
+        """
+        path = Path(file_path)
+        if not path.exists():
+            raise EcbValidationsImportError(
+                f"ECB validations file '{file_path}' does not exist."
+            )
+        if not path.is_file():
+            raise EcbValidationsImportError(
+                f"ECB validations file path '{file_path}' is not a file."
+            )
+
+        import pandas as pd  # lazy
+
+        if path.suffix.lower() in _EXCEL_SUFFIXES:
+            df = EcbValidationsImportService._read_excel(pd, path)
+        else:
+            try:
+                df = pd.read_csv(
+                    path, dtype=str, keep_default_na=False, na_values=[""]
+                )
+            except UnicodeDecodeError as exc:
+                raise EcbValidationsImportError(
+                    f"ECB validations file '{file_path}' is not valid UTF-8"
+                    " text. Pass a UTF-8 CSV or an Excel workbook"
+                    " (.xlsx / .xlsm)."
+                ) from exc
+
+        df.columns = [str(col).strip().lower() for col in df.columns]
+        return EcbValidationsImportService._from_template_layout(df)
+
+    @staticmethod
+    def _read_excel(pd: Any, path: Path) -> Any:
+        try:
+            import openpyxl  # lazy, pandas' xlsx engine
+        except ImportError as exc:
+            raise EcbValidationsImportError(
+                "Reading ECB validations from Excel requires openpyxl:"
+                " pip install 'dpmcore[migration]'."
+            ) from exc
+        try:
+            workbook = openpyxl.load_workbook(path, read_only=True)
+            try:
+                sheet_names = workbook.sheetnames
+            finally:
+                workbook.close()
+            sheet = _EXCEL_SHEET if _EXCEL_SHEET in sheet_names else 0
+            return pd.read_excel(
+                path,
+                sheet_name=sheet,
+                dtype=str,
+                keep_default_na=False,
+                na_values=[""],
+                engine="openpyxl",
+            )
+        except Exception as exc:
+            raise EcbValidationsImportError(
+                f"Could not read ECB validations workbook '{path}': {exc}"
+            ) from exc
+
+    @staticmethod
+    def _from_template_layout(df: Any) -> Any:
+        """Rename validator template columns to the dpmcore layout.
+
+        A no-op for files already in the dpmcore layout. Only applied
+        when the file has ``code`` and no ``vr_code``, so a dpmcore
+        file with an extra column of the same name is left alone.
+        """
+        if "vr_code" in df.columns or "code" not in df.columns:
+            return df
+        df = df.rename(
+            columns={
+                template: target
+                for template, target in _TEMPLATE_COLUMNS.items()
+                if target not in df.columns
+            }
+        )
+        for column, default in _TEMPLATE_DEFAULTS.items():
+            if column in df.columns:
+                df[column] = df[column].fillna(default)
+            else:
+                df[column] = default
+        return df
 
     def _verify_persisted(self, warnings: List[str]) -> None:
         """Confirm the commit actually reached the database.
@@ -183,7 +294,9 @@ class EcbValidationsImportService:
         text = EcbValidationsImportService._normalize_text(value)
         if text is None or text == "-":
             return None
-        for fmt in ("%d/%m/%Y", "%Y-%m-%d"):
+        # "%Y-%m-%d %H:%M:%S" is how Excel date cells arrive when the
+        # workbook is read as text.
+        for fmt in ("%d/%m/%Y", "%Y-%m-%d", "%Y-%m-%d %H:%M:%S"):
             try:
                 return datetime.strptime(text, fmt).date()  # noqa: DTZ007
             except ValueError:  # noqa: PERF203
@@ -379,7 +492,12 @@ class EcbValidationsImportService:
         text = EcbValidationsImportService._normalize_text(raw_value)
         if text is None:
             return None
-        return release_cache.get(_RELEASE_CODE_MAP.get(text, text))
+        release = release_cache.get(_RELEASE_CODE_MAP.get(text, text))
+        if release is None and text.isdigit():
+            # An Excel numeric cell holding "4.0" is read back as "4".
+            text = f"{text}.0"
+            release = release_cache.get(_RELEASE_CODE_MAP.get(text, text))
+        return release
 
     @staticmethod
     def _get_valid_release_ids(

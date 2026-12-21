@@ -181,8 +181,17 @@ database is left untouched.
      - Directory containing pre-exported CSV tables. Mutually exclusive
        with ``--access-file``; one is required.
    * - ``--ecb-validations-file PATH``
-     - Path to an ECB validations CSV file. When provided, the file is
+     - Path to an ECB validations file. When provided, the file is
        imported after the main migration and before final validation.
+       CSV or Excel (``.xlsx`` / ``.xlsm``), in either of two layouts:
+       the dpmcore columns (``vr_code``, ``start_release``, ``end_release``,
+       ``expression``, ``precondition``, ``description``, ``is_active``,
+       ``severity``, ``from_submission_date``) or the validator's
+       validations template (``Code``, ``StartRelease``, ``EndRelease``,
+       ``Expression``, ``Precondition Expression``, ``Description``,
+       ``Default Severity``, ``Default IsActive``,
+       ``Default FromSubmissionDate``; other columns are ignored). A
+       workbook is read from its ``Validations`` sheet, or its first sheet.
    * - ``--dry-run``
      - Load and validate data without replacing the active database.
        Useful to check whether new data is valid before committing the
@@ -304,8 +313,17 @@ must be supplied.
        to a temporary CSV directory automatically.
        Mutually exclusive with ``--source-dir``.
    * - ``--ecb-validations-file PATH``
-     - Optional path to an ECB validations CSV file. When provided, ECB
+     - Optional path to an ECB validations file. When provided, ECB
        validation versions are imported before building the JSON.
+       CSV or Excel (``.xlsx`` / ``.xlsm``), in either of two layouts:
+       the dpmcore columns (``vr_code``, ``start_release``, ``end_release``,
+       ``expression``, ``precondition``, ``description``, ``is_active``,
+       ``severity``, ``from_submission_date``) or the validator's
+       validations template (``Code``, ``StartRelease``, ``EndRelease``,
+       ``Expression``, ``Precondition Expression``, ``Description``,
+       ``Default Severity``, ``Default IsActive``,
+       ``Default FromSubmissionDate``; other columns are ignored). A
+       workbook is read from its ``Validations`` sheet, or its first sheet.
    * - ``--output PATH``
      - Output JSON file path. Defaults to ``operations.json``.
 

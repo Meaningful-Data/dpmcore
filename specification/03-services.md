@@ -760,7 +760,7 @@ result: DatabaseUpdateResult = DatabaseUpdateService().update(
     target="sqlite:///dpm.db",           # or PostgreSQL / SQL Server URL
     access_file=None,                    # path to .accdb/.mdb, or...
     source_dir="./csv_export",           # ...a pre-exported CSV directory
-    ecb_validations_file=None,           # optional: path to ECB CSV
+    ecb_validations_file=None,           # optional: ECB CSV/.xlsx (dpmcore or validator layout)
     dry_run=False,                       # validate only, no swap
     keep_staging=False,                  # keep staging artefact on finish
 )
