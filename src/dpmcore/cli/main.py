@@ -245,8 +245,9 @@ def export_csv(source: str, output_dir: str) -> None:
     type=click.Path(exists=True, dir_okay=False, path_type=str),
     default=None,
     help=(
-        "Optional ECB validations CSV file to import"
-        " before generating the JSON."
+        "Optional ECB validations file to import before generating the"
+        " JSON: CSV or Excel (.xlsx/.xlsm), in the dpmcore layout or the"
+        " validator's validations template."
     ),
 )
 @click.option(
@@ -326,7 +327,10 @@ def build_meili_json(
     "--ecb-validations-file",
     type=click.Path(exists=True, dir_okay=False, path_type=str),
     default=None,
-    help="Optional ECB validations CSV file.",
+    help=(
+        "Optional ECB validations file: CSV or Excel (.xlsx/.xlsm), in the"
+        " dpmcore layout or the validator's validations template."
+    ),
 )
 @click.option(
     "--dry-run",

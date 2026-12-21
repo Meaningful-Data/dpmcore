@@ -538,7 +538,7 @@ from dpmcore.services.database_update import DatabaseUpdateService
 result = DatabaseUpdateService().update(
     target="sqlite:///dpm.db",          # SQLite path or URL, PostgreSQL/SQL Server URL
     access_file="/path/to/dpm.accdb",   # or source_dir="..." for pre-exported CSVs
-    ecb_validations_file="ecb.csv",     # optional
+    ecb_validations_file="ecb.csv",     # optional; CSV or .xlsx/.xlsm
     dry_run=False,
     keep_staging=False,
 )
@@ -615,7 +615,7 @@ print(f"Wrote {result.operations_written} operations to {result.output_file}")
 result = MeiliBuildService().build(
     output_file="operations.json",
     access_file="/path/to/dpm.accdb",
-    ecb_validations_file="validation_versions.csv",  # optional
+    ecb_validations_file="validation_versions.csv",  # optional; CSV or .xlsx/.xlsm
 )
 ```
 
@@ -628,7 +628,8 @@ dpmcore build-meili-json --source-dir ./csv_export --output operations.json
 # Directly from an Access file
 dpmcore build-meili-json --access-file /path/to/dpm.accdb --output operations.json
 
-# With optional ECB validations CSV
+# With optional ECB validations file: CSV or Excel (.xlsx/.xlsm), in the
+# dpmcore layout or the validator's validations template
 dpmcore build-meili-json --access-file /path/to/dpm.accdb \
     --ecb-validations-file validation_versions.csv \
     --output operations.json

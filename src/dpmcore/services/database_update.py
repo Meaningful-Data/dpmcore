@@ -169,7 +169,8 @@ class DatabaseUpdateService:
             csv_dir: Directory containing source CSV files.
             source: Human-readable source path included in the result.
             used_access_file: Whether the CSVs came from an Access file.
-            ecb_validations_file: Optional path to an ECB validations CSV.
+            ecb_validations_file: Optional path to an ECB validations file
+                (CSV or .xlsx / .xlsm, dpmcore or validator layout).
             dry_run: Validate but do not swap the staging schema into active.
             keep_staging: Keep staging/backup schemas on success or failure.
 
@@ -925,7 +926,8 @@ class DatabaseUpdateService:
             csv_dir: Directory containing source CSV files.
             source: Human-readable source path included in the result.
             used_access_file: Whether the CSVs came from an Access file.
-            ecb_validations_file: Optional path to an ECB validations CSV.
+            ecb_validations_file: Optional path to an ECB validations file
+                (CSV or .xlsx / .xlsm, dpmcore or validator layout).
             dry_run: Validate but do not replace the active database file.
             keep_staging: Keep the staging temp file when ``dry_run`` is set.
 

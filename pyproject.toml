@@ -66,8 +66,9 @@ sqlserver = ["pyodbc>=5.0"]
 # pandas < 3.0: the 3.0 behaviour changes (copy-on-write, string dtype)
 # have not been validated. numpy 1.26 is Noble's; numpy is imported
 # directly (scope calculator, scalar types) so it is declared here
-# rather than left to pandas.
-migration = ["pandas>=2.1.4,<3.0", "numpy>=1.26,<3.0"]
+# rather than left to pandas. openpyxl lets the ECB validations import
+# read .xlsx/.xlsm files as well as CSV.
+migration = ["pandas>=2.1.4,<3.0", "numpy>=1.26,<3.0", "openpyxl>=3.1"]
 data = ["pandas>=2.1.4,<3.0", "numpy>=1.26,<3.0"]
 cli = ["click>=8.1", "rich>=13.7"]
 export = ["openpyxl>=3.1"]

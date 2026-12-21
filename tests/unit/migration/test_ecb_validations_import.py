@@ -1,5 +1,5 @@
 import uuid
-from datetime import date
+from datetime import date, datetime
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -831,6 +831,236 @@ class TestEcbValidationsImport:
         result = service_with_schema.import_csv(str(csv_file))
 
         assert result.operation_versions_created == 1
+
+    # ------------------------------------------------------------------
+    # Excel input and the validator template layout
+    # ------------------------------------------------------------------
+
+    _TEMPLATE_HEADER = [
+        "Code",
+        "Version",
+        "Owner",
+        "Expression",
+        "Precondition Expression",
+        "Description",
+        "StartRelease",
+        "EndRelease",
+        "Default Severity",
+        "Default IsActive",
+        "Default FromSubmissionDate",
+        "Status",
+        "Framework",
+        "Modules",
+        "Scopes",
+        "Tables",
+    ]
+
+    @staticmethod
+    def _write_xlsx(path, sheets):
+        """Write *sheets* (list of (title, rows)) to an .xlsx file."""
+        openpyxl = pytest.importorskip("openpyxl")
+        workbook = openpyxl.Workbook()
+        workbook.remove(workbook.active)
+        for title, rows in sheets:
+            sheet = workbook.create_sheet(title)
+            for row in rows:
+                sheet.append(row)
+        workbook.save(path)
+
+    @staticmethod
+    def _seed_release(engine, code="4.0"):
+        session = sessionmaker(bind=engine)()
+        session.add(Release(release_id=1, code=code))
+        session.commit()
+        session.close()
+
+    def test_import_xlsx_dpmcore_layout_creates_version(
+        self, service_with_schema, sqlite_engine_with_schema, tmp_path
+    ):
+        self._seed_release(sqlite_engine_with_schema)
+        xlsx_file = tmp_path / "valid.xlsx"
+        # Numeric release (read back as "4") and a real date cell, as
+        # Excel stores them.
+        self._write_xlsx(
+            xlsx_file,
+            [
+                (
+                    "Sheet1",
+                    [
+                        [" VR_Code ", "Start_Release", "from_submission_date"],
+                        ["V1", 4.0, datetime(2026, 3, 17)],
+                    ],
+                )
+            ],
+        )
+
+        result = service_with_schema.import_csv(str(xlsx_file))
+
+        assert result.operations_created == 1
+        assert result.operation_versions_created == 1
+        assert result.warnings == []
+
+    def test_import_xlsx_validator_template_creates_version(
+        self, service_with_schema, sqlite_engine_with_schema, tmp_path
+    ):
+        self._seed_release(sqlite_engine_with_schema)
+        xlsx_file = tmp_path / "validations.xlsx"
+        row = ["V1", 1, "ECB", "", "", "d", "4.0", None, "Warning", "Yes"]
+        row += [datetime(2026, 3, 31), "published", "F", "M", "S", "T"]
+        self._write_xlsx(
+            xlsx_file,
+            [
+                # The Validations sheet is used even when not first.
+                ("Overview", [["unrelated"]]),
+                ("Validations", [self._TEMPLATE_HEADER, row]),
+                ("Scopes", [["Code", "StartRelease"], ["V1", "4.0"]]),
+            ],
+        )
+
+        result = service_with_schema.import_csv(str(xlsx_file))
+
+        assert result.operations_created == 1
+        assert result.operation_versions_created == 1
+        assert result.warnings == []
+
+    def test_read_validator_template_matches_dpmcore_layout(self, tmp_path):
+        xlsx_file = tmp_path / "validations.xlsx"
+        self._write_xlsx(
+            xlsx_file,
+            [
+                (
+                    "Validations",
+                    [
+                        self._TEMPLATE_HEADER,
+                        ["V1", 1, "ECB", "e", "p", "d", "4.0", "4.2"]
+                        + ["Warning", "No", "2026-03-31"],
+                        ["V2", 1, "ECB", "e", None, None, "4.0", None],
+                    ],
+                )
+            ],
+        )
+
+        df = EcbValidationsImportService.read_validations_file(str(xlsx_file))
+        records = df.where(df.notna(), None).to_dict(orient="records")
+
+        assert records[0]["vr_code"] == "V1"
+        assert records[0]["precondition"] == "p"
+        assert records[0]["start_release"] == "4.0"
+        assert records[0]["end_release"] == "4.2"
+        assert records[0]["severity"] == "Warning"
+        assert records[0]["is_active"] == "No"
+        assert records[0]["from_submission_date"] == "2026-03-31"
+        # Empty template defaults: Error and active.
+        assert records[1]["severity"] == "Error"
+        assert records[1]["is_active"] == "Yes"
+        assert records[1]["end_release"] is None
+
+    def test_read_validator_template_csv_is_renamed_too(self, tmp_path):
+        csv_file = tmp_path / "validations.csv"
+        csv_file.write_text(
+            "Code,StartRelease,Expression\nV1,4.0,e\n", encoding="utf-8"
+        )
+
+        df = EcbValidationsImportService.read_validations_file(str(csv_file))
+
+        assert {"vr_code", "start_release", "expression"} <= set(df.columns)
+        assert df.loc[0, "severity"] == "Error"
+        assert df.loc[0, "is_active"] == "Yes"
+
+    def test_read_dpmcore_layout_with_code_column_is_not_renamed(
+        self, tmp_path
+    ):
+        csv_file = tmp_path / "valid.csv"
+        csv_file.write_text(
+            "vr_code,code,start_release\nV1,X,4.0\n", encoding="utf-8"
+        )
+
+        df = EcbValidationsImportService.read_validations_file(str(csv_file))
+
+        assert df.loc[0, "vr_code"] == "V1"
+        assert df.loc[0, "code"] == "X"
+        assert "severity" not in df.columns
+
+    def test_import_xlsx_missing_columns_raises(self, service, tmp_path):
+        xlsx_file = tmp_path / "invalid.xlsx"
+        self._write_xlsx(
+            xlsx_file, [("v4.2", [["Id", "Formula"], ["EGDQ_0022", "x"]])]
+        )
+
+        with pytest.raises(
+            EcbValidationsImportError,
+            match="missing required columns",
+        ):
+            service.import_csv(str(xlsx_file))
+
+    def test_import_xlsx_corrupt_workbook_raises(self, service, tmp_path):
+        xlsx_file = tmp_path / "broken.xlsx"
+        xlsx_file.write_bytes(b"not a zip file")
+
+        with pytest.raises(
+            EcbValidationsImportError,
+            match="Could not read ECB validations workbook",
+        ):
+            service.import_csv(str(xlsx_file))
+
+    def test_import_non_utf8_csv_raises_clear_error(self, service, tmp_path):
+        csv_file = tmp_path / "latin1.csv"
+        csv_file.write_bytes(b"vr_code,start_release\nV\xac1,4.0\n")
+
+        with pytest.raises(
+            EcbValidationsImportError,
+            match="not valid UTF-8",
+        ):
+            service.import_csv(str(csv_file))
+
+    def test_parse_submission_date_accepts_excel_datetime_text(self, service):
+        assert service._parse_submission_date("2026-03-17 00:00:00") == date(
+            2026, 3, 17
+        )
+
+    def test_resolve_release_integer_text_falls_back_to_dot_zero(self):
+        release = Release(release_id=1, code="4.0")
+
+        assert (
+            EcbValidationsImportService._resolve_release({"4.0": release}, "4")
+            is release
+        )
+
+    def test_resolve_release_unknown_integer_text_returns_none(self):
+        release = Release(release_id=1, code="4.0")
+
+        assert (
+            EcbValidationsImportService._resolve_release({"4.0": release}, "5")
+            is None
+        )
+
+    def test_read_validator_template_keeps_existing_dpmcore_column(
+        self, tmp_path
+    ):
+        # A template file that already has a dpmcore-named column keeps
+        # it: the template column that would map onto it is not renamed.
+        csv_file = tmp_path / "validations.csv"
+        csv_file.write_text(
+            "Code,StartRelease,start_release\nV1,4.0,4.2\n", encoding="utf-8"
+        )
+
+        df = EcbValidationsImportService.read_validations_file(str(csv_file))
+
+        assert df.loc[0, "vr_code"] == "V1"
+        assert df.loc[0, "start_release"] == "4.2"
+        assert df.loc[0, "startrelease"] == "4.0"
+
+    def test_import_xlsx_without_openpyxl_raises(self, service, tmp_path):
+        xlsx_file = tmp_path / "valid.xlsx"
+        xlsx_file.write_bytes(b"")
+
+        # A None entry in sys.modules makes ``import openpyxl`` fail.
+        with patch.dict("sys.modules", {"openpyxl": None}):
+            with pytest.raises(
+                EcbValidationsImportError,
+                match=r"requires openpyxl",
+            ):
+                service.import_csv(str(xlsx_file))
 
     def test_operation_ids_stable_despite_growing_dataset(self, tmp_path):
         """Regression: ECB IDs must not drift as the EBA/DPM dataset grows.
