@@ -8,6 +8,7 @@ Thanks for your interest in contributing! This guide covers the basics to get yo
   ```bash
   poetry install --all-extras --with dev --with docs
   ```
+  Building the documentation requires Python 3.13+: on older versions, `--with docs` skips Sphinx.
 - Activate the virtual environment:
   ```bash
   poetry shell

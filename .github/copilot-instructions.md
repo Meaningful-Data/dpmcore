@@ -114,7 +114,7 @@ Sphinx-based documentation published at <https://docs.dpmcore.meaningfuldata.eu>
 - `docs/conf.py` — Sphinx config (theme: `sphinx_rtd_theme`, versioning: `sphinx-polyversion`)
 - `docs/poly.py` — sphinx-polyversion config (refs to build, isolated per-version Poetry envs)
 
-Build docs locally (`--all-extras` is required so autodoc can import `dpmcore.services.*`; without the optional deps the API pages render empty):
+Build docs locally with Python 3.13+, required by Sphinx 9.2 (`--all-extras` is required so autodoc can import `dpmcore.services.*`; without the optional deps the API pages render empty):
 
 ```bash
 poetry install --all-extras --with docs
