@@ -33,8 +33,7 @@ def test_unresolvable_roots_fail_only_their_own_operation(fixture_session):
     )
 
     assert result["success"], result["error"]
-    namespace = next(iter(result["enriched_ast"]))
-    operations = result["enriched_ast"][namespace]["operations"]
+    operations = result["enriched_ast"]["operations"]
     assert set(operations) == {"good_1"}
     assert result["failed_operations"] == {
         "bad_selection": (
@@ -80,8 +79,7 @@ def test_root_operator_ids_match_the_operator_table(fixture_session):
     )
 
     assert result["success"], result["error"]
-    namespace = next(iter(result["enriched_ast"]))
-    operations = result["enriched_ast"][namespace]["operations"]
+    operations = result["enriched_ast"]["operations"]
     assert {
         code: operation["root_operator_id"]
         for code, operation in operations.items()
