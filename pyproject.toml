@@ -117,22 +117,15 @@ django = ">=5.2.17,<6.0"
 numpy = ">=2.2.0,<2.3"
 
 [tool.poetry.group.docs.dependencies]
-# Sphinx 8.2 and sphinx-autodoc-typehints 3.1 both require Python >= 3.11,
-# so on 3.10 the resolver has to fall back to the previous minor. The split
-# is spelled out per interpreter instead of left to Poetry: given a single
-# open range it locks both minors with overlapping markers (`< "3.15"` for
-# the older one rather than `< "3.11"`) and installs them into the same
-# site-packages, which corrupts the tree at random (issue #321).
-sphinx = [
-    { version = ">=8.1,<8.2", python = "<3.11" },
-    { version = ">=8.2,<9", python = ">=3.11" },
-]
-sphinx-rtd-theme = ">=3.0"
-sphinx-autodoc-typehints = [
-    { version = ">=3.0,<3.1", python = "<3.11" },
-    { version = ">=3.1", python = ">=3.11" },
-]
-sphinx-polyversion = ">=3.0.0"
+# docutils 0.23 fixes CVE-2026-144963 and CVE-2026-144966, and Sphinx 9.2
+# is the first release that accepts it. Sphinx 9.2 requires Python >= 3.13,
+# so the docs are only built there: on older interpreters this group
+# installs nothing. Keep a single version of each package: two versions
+# with overlapping markers corrupt the install (issue #321).
+sphinx = { version = "9.2.0", python = ">=3.13" }
+sphinx-rtd-theme = { version = "3.1.1", python = ">=3.13" }
+sphinx-autodoc-typehints = { version = "3.17.13", python = ">=3.13" }
+sphinx-polyversion = { version = "3.0.0", python = ">=3.13" }
 
 [build-system]
 requires = ["poetry-core>=1.0.0"]
