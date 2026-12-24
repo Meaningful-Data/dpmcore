@@ -96,12 +96,14 @@ packages = [{ include = "dpmcore", from = "src" }]
   coverage = ">=7.16.1,<8.0"
   ruff = ">=0.16.9"
 mypy = ">=2.3.1"
-pytest = ">=9.1.1"
+# pytest and pytest-django: the versions the Ubuntu 24.04 job runs the
+# suite on (python3-pytest from apt, pytest-django from pip).
+pytest = ">=7.4.4"
 pytest-asyncio = ">=0.24"
 pytest-cov = ">=6.0"
 pyroma = ">=4.2"
 httpx = ">=0.28,<1.0"
-pytest-django = ">=4.14.0"
+pytest-django = ">=4.9"
 django-stubs = ">=6.0.9"
 pandas-stubs = ">=2.2.2,<3.0"
 # django and numpy are not imported by the dev tooling directly; they are
@@ -117,15 +119,19 @@ django = ">=5.2.17,<6.0"
 numpy = ">=2.2.0,<2.3"
 
 [tool.poetry.group.docs.dependencies]
-# docutils 0.23 fixes CVE-2026-144963 and CVE-2026-144966, and Sphinx 9.2
-# is the first release that accepts it. Sphinx 9.2 requires Python >= 3.13,
-# so the docs are only built there: on older interpreters this group
-# installs nothing. Keep a single version of each package: two versions
-# with overlapping markers corrupt the install (issue #321).
-sphinx = { version = "9.2.0", python = ">=3.13" }
-sphinx-rtd-theme = { version = "3.1.1", python = ">=3.13" }
-sphinx-autodoc-typehints = { version = "3.17.13", python = ">=3.13" }
-sphinx-polyversion = { version = "3.0.0", python = ">=3.13" }
+# Floors are the Ubuntu 24.04 versions (sphinx-polyversion is not
+# packaged: 2.0 is the version docs/poly.py was written for). The lock
+# pins Sphinx 9.2, the first release that accepts docutils 0.23, which
+# fixes CVE-2026-144963 and CVE-2026-144966 (issue #542). Sphinx 9.2
+# requires Python >= 3.13, so the docs are only built there: on older
+# interpreters this group installs nothing, and Poetry does not have to
+# lock versions for Python 3.10 to 3.12, which cannot use the fixed
+# docutils. Keep a single version of each package: two versions with
+# overlapping markers corrupt the install (issue #321).
+sphinx = { version = ">=7.2.6,<10.0", python = ">=3.13" }
+sphinx-rtd-theme = { version = ">=2.0.0,<4.0", python = ">=3.13" }
+sphinx-autodoc-typehints = { version = ">=1.25.3,<4.0", python = ">=3.13" }
+sphinx-polyversion = { version = ">=2.0.0,<4.0", python = ">=3.13" }
 
 [build-system]
 requires = ["poetry-core>=1.0.0"]
