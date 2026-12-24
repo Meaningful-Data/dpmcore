@@ -169,6 +169,11 @@ Version is maintained in `pyproject.toml` (`[project].version`). When bumping, c
 - **antlr4-python3-runtime** (4.9.2): DPM-XL parser runtime
 - Optional: `fastapi`, `django`, `pandas`, `click`, `rich`, `psycopg2-binary`, `pyodbc` — see `[project.optional-dependencies]` in `pyproject.toml`
 
+### Dependency Ranges
+
+- The minimum version of a dependency in `pyproject.toml` is the lowest one dpmcore works with, not the latest release nor the lowest one without known vulnerabilities. Where possible it accepts the Ubuntu 24.04 package; the maximum is the next major version.
+- Security updates go in `poetry.lock`. Dependabot only changes the lock file (`versioning-strategy: lockfile-only`); do not raise a minimum to resolve an alert.
+
 ## Common Pitfalls
 
 1. **Never edit ANTLR-generated files** — change the `.g4` grammar and regenerate.
